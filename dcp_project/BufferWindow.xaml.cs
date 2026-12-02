@@ -11,13 +11,15 @@ namespace dcp_project;
 public partial class BufferWindow : Window
 {
     private readonly ObservableCollection<BufferItem> _items;
+    private readonly Func<IDataObject, int> _addDroppedData;
     private Point _dragStart;
     private bool _dragArmed;
 
-    public BufferWindow(ObservableCollection<BufferItem> items)
+    public BufferWindow(ObservableCollection<BufferItem> items, Func<IDataObject, int> addDroppedData)
     {
         InitializeComponent();
         _items = items;
+        _addDroppedData = addDroppedData;
         ItemsList.ItemsSource = _items;
         _items.CollectionChanged += Items_CollectionChanged;
         UpdateCount();
@@ -33,6 +35,47 @@ public partial class BufferWindow : Window
     {
         CountText.Text = $"{_items.Count}/20";
         EmptyText.Visibility = _items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static bool SupportsBufferData(IDataObject data) =>
+        data.GetDataPresent(DataFormats.FileDrop) ||
+        data.GetDataPresent(DataFormats.UnicodeText) ||
+        data.GetDataPresent(DataFormats.Text) ||
+        data.GetDataPresent(DataFormats.Bitmap);
+
+    private void Buffer_DragEnter(object sender, DragEventArgs e)
+    {
+        e.Effects = SupportsBufferData(e.Data) ? DragDropEffects.Copy : DragDropEffects.None;
+        DropOverlay.Visibility = e.Effects == DragDropEffects.Copy ? Visibility.Visible : Visibility.Collapsed;
+        e.Handled = true;
+    }
+
+    private void Buffer_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = SupportsBufferData(e.Data) ? DragDropEffects.Copy : DragDropEffects.None;
+        DropOverlay.Visibility = e.Effects == DragDropEffects.Copy ? Visibility.Visible : Visibility.Collapsed;
+        e.Handled = true;
+    }
+
+    private void Buffer_DragLeave(object sender, DragEventArgs e)
+    {
+        DropOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void Buffer_Drop(object sender, DragEventArgs e)
+    {
+        DropOverlay.Visibility = Visibility.Collapsed;
+        try
+        {
+            e.Effects = _addDroppedData(e.Data) > 0 ? DragDropEffects.Copy : DragDropEffects.None;
+        }
+        catch (Exception exception)
+        {
+            e.Effects = DragDropEffects.None;
+            MessageBox.Show(this, $"Не удалось добавить элемент в буфер: {exception.Message}",
+                "Буфер", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        e.Handled = true;
     }
 
     private void Clear_Click(object sender, RoutedEventArgs e)

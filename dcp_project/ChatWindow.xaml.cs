@@ -49,7 +49,7 @@ public partial class ChatWindow : Window
         _ready = false;
         _busy = true;
         UpdateButtons();
-        StatusText.Text = "Получение локальных моделей Ollama…";
+        SetStatus("Получение локальных моделей Ollama…");
         try
         {
             UserInstructions.EnsureExists();
@@ -66,15 +66,15 @@ public partial class ChatWindow : Window
             finally { _updatingModels = false; }
             if (ModelPicker.SelectedItem is string selected)
                 await LoadModelAsync(selected);
-            else StatusText.Text = models.Count == 0
+            else SetStatus(models.Count == 0
                 ? "Нет локальных моделей. Установите модель в Ollama и обновите список."
-                : "Выберите локальную модель. История диалога сохраняется при переключении.";
+                : "Выберите локальную модель. История диалога сохраняется при переключении.");
             if (IsVisible) MessageInput.Focus();
         }
         catch (OperationCanceledException) when (_shutdown) { }
         catch (Exception exception)
         {
-            if (!_shutdown) StatusText.Text = $"Не удалось подключиться: {exception.Message}";
+            if (!_shutdown) SetStatus($"Не удалось подключиться: {exception.Message}");
         }
         finally { _busy = false; if (!_shutdown) UpdateButtons(); }
     }
@@ -82,12 +82,12 @@ public partial class ChatWindow : Window
     private async Task LoadModelAsync(string model)
     {
         _ready = false;
-        StatusText.Text = $"Загрузка {model}…";
+        SetStatus($"Загрузка {model}…");
         await LocalOllama.PrepareModelAsync(model, _lifetime.Token);
         await _session.SelectModelAsync(model, _lifetime.Token);
         if (_shutdown) return;
         _ready = true;
-        StatusText.Text = $"Готово · {model}";
+        SetStatus($"Готово · {model}");
         await GreetOnceAsync();
     }
 
@@ -121,7 +121,7 @@ public partial class ChatWindow : Window
         catch (OperationCanceledException) when (_shutdown) { }
         catch (Exception exception)
         {
-            if (!_shutdown) StatusText.Text = $"Не удалось выбрать модель: {exception.Message}";
+            if (!_shutdown) SetStatus($"Не удалось выбрать модель: {exception.Message}");
         }
         finally { _busy = false; if (!_shutdown) UpdateButtons(); }
     }
@@ -149,21 +149,21 @@ public partial class ChatWindow : Window
             MessageInput.Clear();
             AppendMessage(Environment.MachineName, text, false);
         }
-        StatusText.Text = greeting ? "DSP готовит приветствие…" : "Модель отвечает…";
+        SetStatus(greeting ? "DSP готовит приветствие…" : "Модель отвечает…");
         try
         {
             var reply = await _session.ReplyAsync(text, _request.Token);
             if (_shutdown) return;
             AppendMessage("DSP", reply, true);
-            StatusText.Text = $"Готово · {_session.Model}";
+            SetStatus($"Готово · {_session.Model}");
         }
         catch (OperationCanceledException)
         {
-            if (!_shutdown) { Append("Запрос отменён."); StatusText.Text = "Запрос отменён. Можно написать снова."; }
+            if (!_shutdown) { Append("Запрос отменён."); SetStatus("Запрос отменён. Можно написать снова."); }
         }
         catch (Exception exception)
         {
-            if (!_shutdown) { Append($"Ошибка: {exception.Message}"); StatusText.Text = "Ошибка запроса. Можно повторить."; }
+            if (!_shutdown) { Append($"Ошибка: {exception.Message}"); SetStatus("Ошибка запроса. Можно повторить."); }
         }
         finally
         {
@@ -188,6 +188,20 @@ public partial class ChatWindow : Window
     }
 
     private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void Hide_Click(object sender, RoutedEventArgs e) => Hide();
+
+    private void SetStatus(string text)
+    {
+        StatusText.Text = text;
+        StatusIndicator.Fill = text.StartsWith("Готово", StringComparison.Ordinal)
+            ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(75, 190, 132))
+            : text.StartsWith("Ошибка", StringComparison.Ordinal) || text.StartsWith("Не удалось", StringComparison.Ordinal)
+                ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(225, 91, 103))
+                : text.StartsWith("Остановка", StringComparison.Ordinal) || text.StartsWith("Запрос отменён", StringComparison.Ordinal)
+                    ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(214, 169, 77))
+                    : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(57, 160, 220));
+    }
 
     private void BehaviorLink_RequestNavigate(object sender, System.Windows.Navigation.RequestNavigateEventArgs e)
     {
@@ -235,7 +249,7 @@ public partial class ChatWindow : Window
         _journal.Write("stop_requested");
         _request.Cancel();
         CancelButton.IsEnabled = false;
-        StatusText.Text = "Остановка запроса…";
+        SetStatus("Остановка запроса…");
     }
 
     private async void Clear_Click(object sender, RoutedEventArgs e)
@@ -251,7 +265,7 @@ public partial class ChatWindow : Window
     {
         try { await _session.ClearAsync(_lifetime.Token); if (!_shutdown) Transcript.Document.Blocks.Clear(); }
         catch (OperationCanceledException) when (_shutdown) { }
-        catch (Exception exception) { if (!_shutdown) StatusText.Text = exception.Message; }
+        catch (Exception exception) { if (!_shutdown) SetStatus(exception.Message); }
         finally { _busy = false; if (!_shutdown) UpdateButtons(); }
     }
 

@@ -18,9 +18,18 @@ internal static class MarkdownChatRenderer
 
     internal static void Append(FlowDocument document, string author, string text, bool markdown)
     {
-        var section = new Section { Margin = new Thickness(0, 0, 0, 16) };
+        var assistantMessage = markdown;
+        var section = new Section
+        {
+            Margin = new Thickness(0, 0, 0, 12),
+            Padding = new Thickness(12, 9, 12, 4),
+            Background = assistantMessage ? Brush("#25272D") : Brush("#202A33")
+        };
         if (!string.IsNullOrEmpty(author))
-            section.Blocks.Add(new Paragraph(new Bold(new Run(author + ":"))) { Margin = new Thickness(0, 0, 0, 4) });
+        {
+            var authorRun = new Run(author) { Foreground = assistantMessage ? Brush("#70C5F5") : Brush("#B4BAC5") };
+            section.Blocks.Add(new Paragraph(new Bold(authorRun)) { Margin = new Thickness(0, 0, 0, 5) });
+        }
         if (markdown)
         {
             foreach (var block in Markdown.Parse(text, Pipeline)) section.Blocks.Add(RenderBlock(block, text));
@@ -43,8 +52,8 @@ internal static class MarkdownChatRenderer
             case CodeBlock code:
                 return new Paragraph(new Run(code.Lines.ToString()))
                 {
-                    FontFamily = new FontFamily("Consolas"), Background = Brushes.WhiteSmoke,
-                    Padding = new Thickness(8), Margin = new Thickness(0, 4, 0, 8)
+                    FontFamily = new FontFamily("Consolas"), Background = Brush("#17191E"),
+                    Foreground = Brush("#E5E6EA"), Padding = new Thickness(8), Margin = new Thickness(0, 4, 0, 8)
                 };
             case ListBlock list:
                 var result = new WpfList { MarkerStyle = list.IsOrdered ? TextMarkerStyle.Decimal : TextMarkerStyle.Disc,
@@ -59,12 +68,12 @@ internal static class MarkdownChatRenderer
                 }
                 return result;
             case QuoteBlock quote:
-                var section = new Section { BorderBrush = Brushes.Gray, BorderThickness = new Thickness(3, 0, 0, 0),
-                    Padding = new Thickness(8, 0, 0, 0), Margin = new Thickness(0, 4, 0, 8) };
+                var section = new Section { BorderBrush = Brush("#1687C8"), BorderThickness = new Thickness(3, 0, 0, 0),
+                    Background = Brush("#202329"), Padding = new Thickness(8, 4, 4, 0), Margin = new Thickness(0, 4, 0, 8) };
                 foreach (var child in quote) section.Blocks.Add(RenderBlock(child, source));
                 return section;
             case ThematicBreakBlock:
-                return new Paragraph(new Run("────────────")) { Foreground = Brushes.Gray };
+                return new Paragraph(new Run("────────────────")) { Foreground = Brush("#555963") };
             default:
                 return new Paragraph(new Run(SourceText(block, source)));
         }
@@ -122,13 +131,13 @@ internal static class MarkdownChatRenderer
         if (BehaviorFileLink.IsAllowed(url))
         {
             var behavior = new Hyperlink { NavigateUri = new Uri(Dsp.Chatbot.UserInstructions.LinkUrl),
-                ToolTip = "Открыть личные инструкции поведения в Блокноте" };
+                ToolTip = "Открыть личные инструкции поведения в Блокноте", Foreground = Brush("#58B8EE") };
             behavior.RequestNavigate += (_, args) => { args.Handled = true; BehaviorFileLink.Open(); };
             return behavior;
         }
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             return new Span();
-        var link = new Hyperlink { NavigateUri = uri, ToolTip = uri.AbsoluteUri };
+        var link = new Hyperlink { NavigateUri = uri, ToolTip = uri.AbsoluteUri, Foreground = Brush("#58B8EE") };
         link.RequestNavigate += (_, args) =>
         {
             args.Handled = true;
@@ -143,5 +152,12 @@ internal static class MarkdownChatRenderer
         var start = item.Span.Start;
         var end = item.Span.End;
         return start >= 0 && end >= start && end < source.Length ? source[start..(end + 1)] : "";
+    }
+
+    private static SolidColorBrush Brush(string color)
+    {
+        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
+        brush.Freeze();
+        return brush;
     }
 }

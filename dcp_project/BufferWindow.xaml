@@ -30,7 +30,8 @@
             </Style.Triggers>
         </Style>
     </Window.Resources>
-    <Grid Margin="14">
+    <Grid Margin="14" AllowDrop="True" DragEnter="Buffer_DragEnter"
+          DragOver="Buffer_DragOver" DragLeave="Buffer_DragLeave" Drop="Buffer_Drop">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -89,5 +90,15 @@
                    IsHitTestVisible="False" Visibility="Collapsed"/>
         <TextBlock Grid.Row="3" Text="Подсказка: Ctrl или Shift помогает выбрать несколько записей."
                    Foreground="#777777" FontSize="11" Margin="0,9,0,0"/>
+        <Border x:Name="DropOverlay" Grid.RowSpan="4" Margin="8" Background="#E622252C"
+                BorderBrush="#1687D0" BorderThickness="2" CornerRadius="12"
+                Visibility="Collapsed" IsHitTestVisible="False">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                <TextBlock Text="ОТПУСТИТЕ ЗДЕСЬ" Foreground="#FFFFFF" FontSize="17"
+                           FontWeight="Bold" TextAlignment="Center"/>
+                <TextBlock Text="Добавить текст, фото или файлы в буфер"
+                           Foreground="#BFC4CE" FontSize="12" TextAlignment="Center" Margin="0,7,0,0"/>
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

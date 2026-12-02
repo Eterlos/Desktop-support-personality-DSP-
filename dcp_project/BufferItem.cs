@@ -10,4 +10,5 @@ public sealed class BufferItem
     public string? Text { get; init; }
     public string? FilePath { get; init; }
     public ImageSource? PreviewImage { get; init; }
+    public bool IsManagedFile { get; init; }
 }

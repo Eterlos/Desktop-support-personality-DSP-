@@ -2,20 +2,42 @@
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using dcp_project.Data;
 
 namespace dcp_project;
 
 public partial class MainWindow : Window
 {
+    private const string CharacterSettingKey = "DSP.Character.Current";
+    private const string BufferSettingKey = "DSP.Buffer.Items";
+    private const string PlaylistSettingKey = "DSP.Player.Playlist";
+    private const string CurrentTrackSettingKey = "DSP.Player.CurrentTrack";
+    private static readonly string AppDataDirectory = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "DesktopSupportPersonality");
+    private static readonly string BufferFilesDirectory = Path.Combine(AppDataDirectory, "BufferFiles");
+
     private string _currentCharacter = "base_normal";
+    private bool _isCharacterHovered;
+    private bool _suppressTrackSelection;
     private ChatWindow? _chatWindow;
     private BufferWindow? _bufferWindow;
+    private readonly DatabaseService _database = new();
+    private readonly SemaphoreSlim _databaseWriteLock = new(1, 1);
+    private bool _storageInitialized;
+    private bool _isRestoringState;
+    private bool _allowClose;
+    private bool _closeSaveInProgress;
+    private string? _storageError;
     private const int MaxBufferedItems = 20;
 
     public ObservableCollection<BufferItem> BufferedItems { get; } = new();
@@ -35,6 +57,9 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         Loaded += MainWindow_Loaded;
+        Closing += MainWindow_Closing;
+        BufferedItems.CollectionChanged += BufferedItems_CollectionChanged;
+        Playlist.CollectionChanged += Playlist_CollectionChanged;
 
         // Авто-переход к следующему треку по окончании текущего
         MediaElement.MediaEnded += (_, _) =>
@@ -52,9 +77,15 @@ public partial class MainWindow : Window
 
     }
 
-    private void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
+        await RestoreSavedStateAsync();
         AssistantImage.Source = LoadCharacter(_currentCharacter);
+        if (_storageError is not null)
+        {
+            MessageBox.Show(this, _storageError, "Сохранённые данные", MessageBoxButton.OK, MessageBoxImage.Warning);
+            _storageError = null;
+        }
 
         // Подвязываем меню из ресурсов
         AssistantImage.ContextMenu = FindResource("AssistantMenu") as ContextMenu;
@@ -82,6 +113,159 @@ public partial class MainWindow : Window
         };
     }
 
+    private async Task RestoreSavedStateAsync()
+    {
+        try
+        {
+            await _database.InitializeAsync();
+            _storageInitialized = true;
+            var settings = await _database.GetSettingsAsync();
+            _isRestoringState = true;
+
+            if (settings.TryGetValue(CharacterSettingKey, out var savedCharacter) &&
+                savedCharacter is "base_normal" or "maid_normal" or "gyro_normal")
+                _currentCharacter = savedCharacter;
+
+            if (settings.TryGetValue(PlaylistSettingKey, out var savedPlaylist))
+            {
+                try
+                {
+                    var paths = JsonSerializer.Deserialize<List<string>>(savedPlaylist) ?? new List<string>();
+                    foreach (var path in paths.Where(path => !string.IsNullOrWhiteSpace(path))
+                                 .Distinct(StringComparer.OrdinalIgnoreCase))
+                        Playlist.Add(new MusicTrack { FilePath = path, DisplayName = Path.GetFileName(path) });
+                }
+                catch (JsonException ex)
+                {
+                    _storageError = $"Плейлист не удалось восстановить: {ex.Message}";
+                }
+            }
+
+            if (settings.TryGetValue(BufferSettingKey, out var savedBuffer))
+            {
+                try
+                {
+                    var entries = JsonSerializer.Deserialize<List<PersistedBufferItem>>(savedBuffer)
+                                  ?? new List<PersistedBufferItem>();
+                    foreach (var entry in entries.TakeLast(MaxBufferedItems))
+                    {
+                        BufferedItems.Add(new BufferItem
+                        {
+                            Kind = entry.Kind,
+                            Title = entry.Title,
+                            PreviewText = entry.Text is null ? entry.PreviewText : MakeTextPreview(entry.Text),
+                            Text = entry.Text,
+                            FilePath = entry.FilePath,
+                            IsManagedFile = entry.IsManagedFile,
+                            PreviewImage = entry.FilePath is not null && IsImageFile(entry.FilePath)
+                                           && File.Exists(entry.FilePath)
+                                ? LoadImagePreview(entry.FilePath)
+                                : null
+                        });
+                    }
+                }
+                catch (JsonException ex)
+                {
+                    _storageError = $"Буфер не удалось восстановить: {ex.Message}";
+                }
+            }
+
+            if (settings.TryGetValue(CurrentTrackSettingKey, out var currentTrackPath))
+                _currentTrackIndex = Playlist.ToList().FindIndex(track =>
+                    string.Equals(track.FilePath, currentTrackPath, StringComparison.OrdinalIgnoreCase));
+            if (_currentTrackIndex < 0 && Playlist.Count > 0)
+                _currentTrackIndex = 0;
+        }
+        catch (Exception ex)
+        {
+            _storageInitialized = false;
+            _storageError = $"Не удалось загрузить сохранённые данные. Приложение продолжит работу без восстановления. {ex.Message}";
+        }
+        finally
+        {
+            _isRestoringState = false;
+        }
+    }
+
+    private async void MainWindow_Closing(object? sender, CancelEventArgs e)
+    {
+        if (_allowClose) return;
+        e.Cancel = true;
+        if (_closeSaveInProgress) return;
+        _closeSaveInProgress = true;
+        await PersistAllStateAsync();
+        if (_storageError is not null)
+            MessageBox.Show(this, _storageError, "Сохранённые данные", MessageBoxButton.OK, MessageBoxImage.Warning);
+        _allowClose = true;
+        Close();
+    }
+
+    private async Task PersistAllStateAsync()
+    {
+        if (!_storageInitialized) return;
+        await PersistSettingAsync(CharacterSettingKey, () => _currentCharacter);
+        await PersistSettingAsync(PlaylistSettingKey, SerializePlaylist);
+        await PersistSettingAsync(BufferSettingKey, SerializeBuffer);
+        if (_currentTrackIndex >= 0 && _currentTrackIndex < Playlist.Count)
+            await PersistSettingAsync(CurrentTrackSettingKey, () => Playlist[_currentTrackIndex].FilePath);
+    }
+
+    private async Task PersistSettingAsync(string key, Func<string> getValue)
+    {
+        if (!_storageInitialized || _isRestoringState) return;
+        await _databaseWriteLock.WaitAsync();
+        try
+        {
+            await _database.SetSettingAsync(key, getValue());
+        }
+        catch (Exception ex)
+        {
+            _storageError ??= $"Не удалось сохранить данные: {ex.Message}";
+        }
+        finally
+        {
+            _databaseWriteLock.Release();
+        }
+    }
+
+    private string SerializePlaylist() =>
+        JsonSerializer.Serialize(Playlist.Select(track => track.FilePath).ToList());
+
+    private string SerializeBuffer() => JsonSerializer.Serialize(BufferedItems.Select(item => new PersistedBufferItem
+    {
+        Kind = item.Kind,
+        Title = item.Title,
+        PreviewText = item.PreviewText,
+        Text = item.Text,
+        FilePath = item.FilePath,
+        IsManagedFile = item.IsManagedFile
+    }).ToList());
+
+    private async void BufferedItems_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.OldItems is not null)
+            foreach (BufferItem item in e.OldItems)
+                DeleteManagedBufferFile(item);
+        if (!_isRestoringState)
+            await PersistSettingAsync(BufferSettingKey, SerializeBuffer);
+    }
+
+    private async void Playlist_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (!_isRestoringState)
+            await PersistSettingAsync(PlaylistSettingKey, SerializePlaylist);
+    }
+
+    private sealed class PersistedBufferItem
+    {
+        public string Kind { get; set; } = string.Empty;
+        public string Title { get; set; } = string.Empty;
+        public string PreviewText { get; set; } = string.Empty;
+        public string? Text { get; set; }
+        public string? FilePath { get; set; }
+        public bool IsManagedFile { get; set; }
+    }
+
     private void OpenChat_Click(object sender, RoutedEventArgs e)
     {
         if (AssistantImage.ContextMenu is { } menu) menu.IsOpen = false;
@@ -103,7 +287,7 @@ public partial class MainWindow : Window
     {
         if (_bufferWindow is null)
         {
-            _bufferWindow = new BufferWindow(BufferedItems) { Owner = this };
+            _bufferWindow = new BufferWindow(BufferedItems, AddDroppedDataToBuffer) { Owner = this };
             _bufferWindow.Closed += (_, _) => _bufferWindow = null;
         }
         _bufferWindow.Show();
@@ -115,7 +299,22 @@ public partial class MainWindow : Window
     private void SetCharacter(string characterName)
     {
         _currentCharacter = characterName;
-        AssistantImage.Source = LoadCharacter(characterName);
+        AssistantImage.Source = LoadCharacter(_isCharacterHovered ? GetHoverCharacterName() : characterName);
+        _ = PersistSettingAsync(CharacterSettingKey, () => _currentCharacter);
+    }
+
+    private string GetHoverCharacterName() => _currentCharacter.Split('_')[0] + "_sost";
+
+    private void CharacterHitArea_MouseEnter(object sender, MouseEventArgs e)
+    {
+        _isCharacterHovered = true;
+        AssistantImage.Source = LoadCharacter(GetHoverCharacterName());
+    }
+
+    private void CharacterHitArea_MouseLeave(object sender, MouseEventArgs e)
+    {
+        _isCharacterHovered = false;
+        AssistantImage.Source = LoadCharacter(_currentCharacter);
     }
 
     private ImageSource LoadCharacter(string characterName)
@@ -173,7 +372,7 @@ public partial class MainWindow : Window
 
     private void CloseApp_Click(object sender, RoutedEventArgs e)
     {
-        Application.Current.Shutdown();
+        Close();
     }
 
     // --- Перетаскивание левой кнопкой мыши ---
@@ -305,6 +504,7 @@ public partial class MainWindow : Window
         if (_currentTrackIndex < 0)
         {
             _currentTrackIndex = 0;
+            _ = PersistSettingAsync(CurrentTrackSettingKey, () => Playlist[_currentTrackIndex].FilePath);
         }
     }
 
@@ -314,6 +514,7 @@ public partial class MainWindow : Window
         if (Playlist.Count == 0 || index < 0 || index >= Playlist.Count) return;
 
         _currentTrackIndex = index;
+        _ = PersistSettingAsync(CurrentTrackSettingKey, () => Playlist[_currentTrackIndex].FilePath);
 
         // Выделяем трек в списке
         var listBox = FindVisualChild<ListBox>(this);
@@ -419,8 +620,44 @@ public partial class MainWindow : Window
 
     private void TrackList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (sender is ListBox listBox && listBox.SelectedIndex >= 0)
+        if (!_suppressTrackSelection && sender is ListBox listBox && listBox.SelectedIndex >= 0)
             PlayTrack(listBox.SelectedIndex);
+    }
+
+    private void RemoveSelectedTrack_Click(object sender, RoutedEventArgs e)
+    {
+        if (AssistantImage.ContextMenu?.Template?.FindName("PlayerTrackList", AssistantImage.ContextMenu) is not ListBox listBox)
+            return;
+
+        var index = listBox.SelectedIndex;
+        if (index < 0 || index >= Playlist.Count) return;
+
+        var removedCurrentTrack = index == _currentTrackIndex;
+        _suppressTrackSelection = true;
+        try
+        {
+            Playlist.RemoveAt(index);
+            if (removedCurrentTrack)
+            {
+                MediaElement.Stop();
+                MediaElement.Source = null;
+                _isPlaying = false;
+                _currentTrackIndex = -1;
+            }
+            else if (index < _currentTrackIndex)
+            {
+                _currentTrackIndex--;
+            }
+        }
+        finally
+        {
+            _suppressTrackSelection = false;
+        }
+
+        var currentPath = _currentTrackIndex >= 0 && _currentTrackIndex < Playlist.Count
+            ? Playlist[_currentTrackIndex].FilePath
+            : string.Empty;
+        _ = PersistSettingAsync(CurrentTrackSettingKey, () => currentPath);
     }
 
     private void PlayPause_Click(object sender, RoutedEventArgs e)
@@ -588,12 +825,12 @@ private void MainWindow_DragOver(object sender, DragEventArgs e)
 
         if (data.GetDataPresent(DataFormats.Bitmap) && data.GetData(DataFormats.Bitmap) is BitmapSource bitmap)
         {
-            var imagePath = Path.Combine(Path.GetTempPath(), $"dcp-buffer-{Guid.NewGuid():N}.png");
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(bitmap));
-            using (var stream = File.Create(imagePath)) encoder.Save(stream);
-            AddBufferFile(imagePath, "Изображение");
-            added++;
+            var imagePath = SaveBitmapToBuffer(bitmap);
+            if (imagePath is not null)
+            {
+                AddBufferFile(imagePath, "Изображение", isManagedFile: true);
+                added++;
+            }
         }
 
         string? text = null;
@@ -611,7 +848,7 @@ private void MainWindow_DragOver(object sender, DragEventArgs e)
         return added;
     }
 
-    private void AddBufferFile(string filePath, string? titleOverride = null)
+    private void AddBufferFile(string filePath, string? titleOverride = null, bool isManagedFile = false)
     {
         var isImage = IsImageFile(filePath);
         BufferedItems.Add(new BufferItem
@@ -620,19 +857,19 @@ private void MainWindow_DragOver(object sender, DragEventArgs e)
             Title = titleOverride ?? Path.GetFileName(filePath),
             PreviewText = isImage ? "Изображение можно перетащить в Telegram или другое приложение." : filePath,
             FilePath = filePath,
-            PreviewImage = isImage ? LoadImagePreview(filePath) : null
+            PreviewImage = isImage ? LoadImagePreview(filePath) : null,
+            IsManagedFile = isManagedFile
         });
         TrimBuffer();
     }
 
     private void AddBufferText(string text)
     {
-        var preview = text.Length > 360 ? text[..360] + "\n… (текст сокращён в превью)" : text;
         BufferedItems.Add(new BufferItem
         {
             Kind = "ТЕКСТ",
             Title = $"Текст · {text.Length:N0} символов",
-            PreviewText = preview,
+            PreviewText = MakeTextPreview(text),
             Text = text
         });
         TrimBuffer();
@@ -647,6 +884,45 @@ private void MainWindow_DragOver(object sender, DragEventArgs e)
     private static bool IsImageFile(string path) =>
         new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp" }
             .Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+
+    private static string MakeTextPreview(string text) =>
+        text.Length > 360 ? text[..360] + "\n… (текст сокращён в превью)" : text;
+
+    private string? SaveBitmapToBuffer(BitmapSource bitmap)
+    {
+        try
+        {
+            Directory.CreateDirectory(BufferFilesDirectory);
+            var imagePath = Path.Combine(BufferFilesDirectory, $"buffer-{Guid.NewGuid():N}.png");
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using var stream = File.Create(imagePath);
+            encoder.Save(stream);
+            return imagePath;
+        }
+        catch (Exception ex)
+        {
+            _storageError ??= $"Изображение не удалось сохранить в постоянную папку буфера: {ex.Message}";
+            return null;
+        }
+    }
+
+    private static void DeleteManagedBufferFile(BufferItem item)
+    {
+        if (!item.IsManagedFile || string.IsNullOrWhiteSpace(item.FilePath)) return;
+        try
+        {
+            var root = Path.GetFullPath(BufferFilesDirectory).TrimEnd(Path.DirectorySeparatorChar)
+                       + Path.DirectorySeparatorChar;
+            var fullPath = Path.GetFullPath(item.FilePath);
+            if (fullPath.StartsWith(root, StringComparison.OrdinalIgnoreCase) && File.Exists(fullPath))
+                File.Delete(fullPath);
+        }
+        catch
+        {
+            // Ошибка очистки временного файла не должна мешать работе буфера.
+        }
+    }
 
     private static ImageSource? LoadImagePreview(string path)
     {
