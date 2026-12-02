@@ -25,7 +25,7 @@ public sealed class TaskCreateApiMethod : IApiMethod
     public string Name => "task.create";
 
     public string Description =>
-        "Создать новую задачу в задачнике. Требуется название, опционально описание, дедлайн (ISO 8601 UTC) и приоритет 1-5.";
+        "Создать новую задачу в задачнике. Требуется название, опционально описание, дедлайн (ISO 8601 со смещением часового пояса) и приоритет 1-5.";
 
     public JsonElement ArgumentsSchema => JsonSerializer.SerializeToElement(new
     {
@@ -34,7 +34,7 @@ public sealed class TaskCreateApiMethod : IApiMethod
         {
             title = new { type = "string", description = "Название задачи" },
             description = new { type = "string", description = "Дополнительное описание задачи" },
-            deadline = new { type = "string", description = "Дедлайн в формате ISO 8601 UTC, например 2026-12-05T14:00:00Z" },
+            deadline = new { type = "string", description = "Местное время пользователя в ISO 8601 со смещением, например 2026-12-05T14:00:00+03:00" },
             priority = new { type = "integer", minimum = 1, maximum = 5, description = "Приоритет от 1 (высокий) до 5 (низкий)" }
         },
         required = new[] { "title" },
@@ -54,8 +54,9 @@ public sealed class TaskCreateApiMethod : IApiMethod
         DateTime? deadline = null;
         if (arguments.TryGetProperty("deadline", out var dlEl) && dlEl.ValueKind == JsonValueKind.String)
         {
-            if (DateTime.TryParse(dlEl.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
-                deadline = parsed;
+            if (DateTimeOffset.TryParse(dlEl.GetString(), CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var parsed))
+                deadline = parsed.UtcDateTime;
         }
 
         int priority = 1;

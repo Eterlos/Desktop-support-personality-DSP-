@@ -3,7 +3,9 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Controls;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
+using System.Text.Json;
 using System.Windows.Threading;
 using Dsp.Chatbot;
 using dcp_project.Data;
@@ -12,10 +14,13 @@ namespace dcp_project;
 
 public partial class ChatWindow : Window
 {
+    internal event EventHandler<ApiMethodExecutedEventArgs>? ApiMethodExecuted;
+
     private readonly LocalChatBackend _backend = new(LocalOllama.BaseUrl, jsonResponses: true);
     private readonly CancellationTokenSource _lifetime = new();
     private readonly ChatSession _session;
     private readonly ChatJournal _journal;
+    private readonly ApiMethodDispatcher _apiDispatcher;
     private readonly Stopwatch _elapsed = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     private bool _updatingModels;
@@ -26,6 +31,7 @@ public partial class ChatWindow : Window
     private bool _busy;
     private bool _shutdown;
     private bool _greetingAttempted;
+    private ApiMethodExecutedEventArgs? _lastTaskCreateExecution;
 
     public ChatWindow()
     {
@@ -33,11 +39,17 @@ public partial class ChatWindow : Window
         _journal = new ChatJournal(conversationId);
 
         var database = new DatabaseService();
-        var dispatcher = new ApiMethodDispatcher();
-        ApiMethodRegistration.RegisterAll(dispatcher, database);
+        _apiDispatcher = new ApiMethodDispatcher();
+        ApiMethodRegistration.RegisterAll(_apiDispatcher, database);
+        _apiDispatcher.MethodExecuted += (_, args) =>
+        {
+            if (args.Name == "task.create") _lastTaskCreateExecution = args;
+            ApiMethodExecuted?.Invoke(this, args);
+        };
 
         _session = new ChatSession(_backend, new MemoryChatHistoryStore(), conversationId,
-            Path.Combine(AppContext.BaseDirectory, "commands.json"), _journal, apiDispatcher: dispatcher);
+            Path.Combine(AppContext.BaseDirectory, "commands.json"), _journal, apiDispatcher: _apiDispatcher,
+            taskCreateFallback: TryHandleTaskCreateFallbackAsync);
         InitializeComponent();
         _timer.Tick += (_, _) => UpdateElapsed();
         Loaded += async (_, _) => await PrepareAsync();
@@ -158,8 +170,18 @@ public partial class ChatWindow : Window
         SetStatus(greeting ? "DSP готовит приветствие…" : "Модель отвечает…");
         try
         {
+            _lastTaskCreateExecution = null;
             var reply = await _session.ReplyAsync(text, _request.Token);
             if (_shutdown) return;
+            if (_lastTaskCreateExecution is not null)
+            {
+                reply = FormatTaskCreateConfirmation(_lastTaskCreateExecution);
+            }
+            else if (!greeting && TaskCreateFallback.IsExplicitCreateIntent(text))
+            {
+                reply = "Я не добавил задачу: название, дата или время не удалось безопасно разобрать. " +
+                        "Напишите, например: «Добавь задачу \"Название\" на 07.12.2026 в 09:30, приоритет 1».";
+            }
             AppendMessage("DSP", reply, true);
             SetStatus($"Готово · {_session.Model}");
         }
@@ -185,6 +207,57 @@ public partial class ChatWindow : Window
                 if (_journal.LastError is { } error) Append(error);
             }
         }
+    }
+
+    private async Task<string?> TryHandleTaskCreateFallbackAsync(string text, CancellationToken cancellationToken)
+    {
+        if (!TaskCreateFallback.TryParse(text, out var request) || request is null)
+            return null;
+
+        _journal.Write("fallback_task_create", new { source = "explicit_user_request", arguments = request.Arguments });
+        _journal.Write("command_started", new { name = "task.create", arguments = request.Arguments });
+        var result = await _apiDispatcher.ExecuteAsync("task.create", request.Arguments, cancellationToken);
+        _journal.Write("command_completed", new { name = "task.create", result });
+        return FormatTaskCreateConfirmation(request.Title, request.DeadlineLocal, request.Priority, result);
+    }
+
+    private static string FormatTaskCreateConfirmation(ApiMethodExecutedEventArgs execution)
+    {
+        var title = execution.Arguments.TryGetProperty("title", out var titleElement) &&
+                    titleElement.ValueKind == JsonValueKind.String
+            ? titleElement.GetString() ?? "задача"
+            : "задача";
+        DateTimeOffset? deadline = null;
+        if (execution.Arguments.TryGetProperty("deadline", out var deadlineElement) &&
+            deadlineElement.ValueKind == JsonValueKind.String &&
+            DateTimeOffset.TryParse(deadlineElement.GetString(), CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var parsedDeadline))
+            deadline = parsedDeadline.ToLocalTime();
+        var priority = execution.Arguments.TryGetProperty("priority", out var priorityElement) &&
+                       priorityElement.ValueKind == JsonValueKind.Number
+            ? priorityElement.GetInt32()
+            : 1;
+        return FormatTaskCreateConfirmation(title, deadline, priority, execution.Result);
+    }
+
+    private static string FormatTaskCreateConfirmation(string title, DateTimeOffset? deadline, int priority, object? result)
+    {
+        var resultJson = result is null ? default : JsonSerializer.SerializeToElement(result);
+        var id = resultJson.ValueKind == JsonValueKind.Object && resultJson.TryGetProperty("id", out var idElement)
+            ? $" · ID {idElement}"
+            : string.Empty;
+        var deadlineText = deadline.HasValue
+            ? $" Дедлайн: {deadline.Value.LocalDateTime:dd.MM.yyyy HH:mm} (местное время)."
+            : " Без дедлайна.";
+        var priorityText = priority switch
+        {
+            1 => "высокий",
+            2 => "выше обычного",
+            3 => "обычный",
+            4 => "пониженный",
+            _ => "низкий"
+        };
+        return $"Задача «{title}» добавлена в базу.{deadlineText} Приоритет: {priority} ({priorityText}).{id}";
     }
 
     private void UpdateElapsed()

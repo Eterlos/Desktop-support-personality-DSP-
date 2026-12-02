@@ -11,6 +11,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Dsp.Chatbot;
 using dcp_project.Data;
 
 namespace dcp_project;
@@ -31,6 +32,7 @@ public partial class MainWindow : Window
     private bool _suppressTrackSelection;
     private ChatWindow? _chatWindow;
     private BufferWindow? _bufferWindow;
+    private CalendarWindow? _calendarWindow;
     private readonly DatabaseService _database = new();
     private readonly SemaphoreSlim _databaseWriteLock = new(1, 1);
     private bool _storageInitialized;
@@ -105,6 +107,7 @@ public partial class MainWindow : Window
         AssistantImage.MouseRightButtonDown += AssistantImage_MouseRightButtonDown;
 
         _chatWindow = new ChatWindow { Owner = this };
+        _chatWindow.ApiMethodExecuted += ChatWindow_ApiMethodExecuted;
         _ = _chatWindow.PrepareAsync();
         Closed += (_, _) =>
         {
@@ -281,6 +284,58 @@ public partial class MainWindow : Window
     {
         if (AssistantImage.ContextMenu is { } menu) menu.IsOpen = false;
         ShowBufferWindow();
+    }
+
+    private void OpenCalendar_Click(object sender, RoutedEventArgs e)
+    {
+        if (AssistantImage.ContextMenu is { } menu) menu.IsOpen = false;
+        ShowCalendarWindow();
+    }
+
+    private CalendarWindow GetCalendarWindow()
+    {
+        if (_calendarWindow is null)
+        {
+            _calendarWindow = new CalendarWindow(_database) { Owner = this };
+            _calendarWindow.Closed += (_, _) => _calendarWindow = null;
+        }
+        return _calendarWindow;
+    }
+
+    private void ShowCalendarWindow()
+    {
+        var calendar = GetCalendarWindow();
+        calendar.Show();
+        if (calendar.WindowState == WindowState.Minimized)
+            calendar.WindowState = WindowState.Normal;
+        calendar.Activate();
+    }
+
+    private async void ChatWindow_ApiMethodExecuted(object? sender, ApiMethodExecutedEventArgs e)
+    {
+        try
+        {
+            if (e.Name == "task.list")
+            {
+                var calendar = GetCalendarWindow();
+                var wasLoaded = calendar.IsLoaded;
+                calendar.SetRangeFromApiRequest(e.Arguments);
+                ShowCalendarWindow();
+                calendar.ApplyApiTaskResult(e.Result);
+                if (wasLoaded)
+                    await calendar.RefreshMonthAsync();
+            }
+            else if ((e.Name is "task.create" or "task.delete") &&
+                     _calendarWindow is { IsVisible: true } calendar)
+            {
+                await calendar.RefreshCurrentRangeAsync();
+            }
+        }
+        catch (Exception exception)
+        {
+            if (_calendarWindow is { IsVisible: true } calendar)
+                calendar.SetLoadError(exception.Message);
+        }
     }
 
     private void ShowBufferWindow()

@@ -1,6 +1,8 @@
 using System.Collections.Generic;
+using System;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Dsp.Chatbot;
 
@@ -12,6 +14,9 @@ public sealed class ApiMethodDispatcher
 {
     private readonly object _sync = new();
     private readonly Dictionary<string, IApiMethod> _methods = new(StringComparer.Ordinal);
+
+    /// <summary>Raised after a registered API method completes successfully.</summary>
+    public event EventHandler<ApiMethodExecutedEventArgs>? MethodExecuted;
 
     /// <summary>Чтение словаря зарегистрированных методов.</summary>
     public IReadOnlyDictionary<string, IApiMethod> Methods
@@ -79,6 +84,29 @@ public sealed class ApiMethodDispatcher
                 throw new ChatBackendException($"API-метод \"{name}\" не зарегистрирован.");
         }
 
-        return method.ExecuteAsync(arguments, cancellationToken);
+        return ExecuteAndNotifyAsync(method, name, arguments, cancellationToken);
+    }
+
+    private async Task<object?> ExecuteAndNotifyAsync(IApiMethod method, string name, JsonElement arguments,
+        CancellationToken cancellationToken)
+    {
+        var result = await method.ExecuteAsync(arguments, cancellationToken);
+        MethodExecuted?.Invoke(this, new ApiMethodExecutedEventArgs(name, arguments, result));
+        return result;
+    }
+}
+
+/// <summary>API method name, arguments and result for application UI integrations.</summary>
+public sealed class ApiMethodExecutedEventArgs : EventArgs
+{
+    public string Name { get; }
+    public JsonElement Arguments { get; }
+    public object? Result { get; }
+
+    public ApiMethodExecutedEventArgs(string name, JsonElement arguments, object? result)
+    {
+        Name = name;
+        Arguments = arguments;
+        Result = result;
     }
 }

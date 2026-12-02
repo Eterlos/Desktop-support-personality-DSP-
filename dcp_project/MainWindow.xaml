@@ -80,7 +80,7 @@
 
                         <!-- ВЕРХ -->
                         <StackPanel Grid.Row="0" Grid.Column="1" VerticalAlignment="Bottom" HorizontalAlignment="Center">
-                            <Button Content="..." Width="80" Height="25" Margin="0,2"/>
+                            <Button Content="КАЛЕНДАРЬ" Width="90" Height="30" Margin="0,2" Click="OpenCalendar_Click"/>
                             <Button Content="..." Width="80" Height="25" Margin="0,2"/>
                             <Button Content="▣ БУФЕР" Width="80" Height="30" Margin="0,2" Click="OpenBuffer_Click"/>
                         </StackPanel>

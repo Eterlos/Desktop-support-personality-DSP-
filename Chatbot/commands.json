@@ -19,14 +19,14 @@
     },
     {
       "name": "task.create",
-      "description": "Создать новую задачу в задачнике. Требуется название, опционально описание, дедлайн (ISO 8601 UTC) и приоритет 1-5.",
+      "description": "Создать новую задачу в задачнике. Требуется название, опционально описание, дедлайн (ISO 8601 с локальным смещением часового пояса) и приоритет 1-5.",
       "enabled": true,
       "parameters": {
         "type": "object",
         "properties": {
           "title": { "type": "string", "description": "Название задачи" },
           "description": { "type": "string", "description": "Дополнительное описание задачи" },
-          "deadline": { "type": "string", "description": "Дедлайн в формате ISO 8601 UTC, например 2026-12-05T14:00:00Z" },
+          "deadline": { "type": "string", "description": "Местное время пользователя в ISO 8601 со смещением, например 2026-12-05T14:00:00+03:00" },
           "priority": { "type": "integer", "minimum": 1, "maximum": 5, "description": "Приоритет от 1 (высокий) до 5 (низкий)" }
         },
         "required": ["title"],
