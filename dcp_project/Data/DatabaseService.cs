@@ -135,16 +135,19 @@ public sealed class DatabaseService
 	}
 
 	//2. чтение задач (преобразование в UserTask)
-	public async Task<IReadOnlyList<UserTask>> GetTasksAsync()
+	public async Task<IReadOnlyList<UserTask>> GetTasksAsync(bool onlyPending = false)
 	{
 		var result = new List<UserTask>();
 
 		await using var connection = await OpenConnectionAsync();
 		await using var command = connection.CreateCommand();
 
-		command.CommandText = """
+		//фильтр по только актуальным задачам
+		string where = onlyPending ? "WHERE Status = 'Pending'" : "";
+		command.CommandText = $"""
             SELECT Id, Title, OtherDescription, DeadLineAtUTC, RemindAtUTC, Priority, Status, CreatedAtUTC, UpdatedAtUTC
             FROM UserTask
+            {where}
             ORDER BY Priority ASC, 
                      CASE WHEN DeadLineAtUTC IS NULL THEN 1 ELSE 0 END, 
                      DeadLineAtUTC ASC;
@@ -171,16 +174,19 @@ public sealed class DatabaseService
 	}
 
 	//3. чтение расписания (преобразование в ScheduleEvent)
-	public async Task<IReadOnlyList<ScheduleEvent>> GetScheduleAsync()
+	public async Task<IReadOnlyList<ScheduleEvent>> GetScheduleAsync(bool onlyUpcoming = false)
 	{
 		var result = new List<ScheduleEvent>();
 
 		await using var connection = await OpenConnectionAsync();
 		await using var command = connection.CreateCommand();
 
-		command.CommandText = """
+		//фильтр по только предстоящихм событиям или событиям с правилом повторения
+		string where = onlyUpcoming ? "WHERE StartsAtUTC >= @now OR (RepeatRule IS NOT NULL AND trim(RepeatRule) <> '')" : "";
+		command.CommandText = $"""
             SELECT Id, Title, OtherDescription, StartsAtUTC, EndAtUTC, RepeatRule, RemindMinutesTime, CreatedAtUTC, UpdatedAtUTC
             FROM ScheduleEvent
+            {where}
             ORDER BY StartsAtUTC ASC;
             """;
 
@@ -205,16 +211,19 @@ public sealed class DatabaseService
 	}
 
 	//4. чтение памяти пользователя (преобразование в UserFactMemory)
-	public async Task<IReadOnlyList<UserFactMemory>> GetMemoryAsync()
+	public async Task<IReadOnlyList<UserFactMemory>> GetMemoryAsync(bool onlyActive = false)
 	{
 		var result = new List<UserFactMemory>();
 
 		await using var connection = await OpenConnectionAsync();
 		await using var command = connection.CreateCommand();
 
-		command.CommandText = """
+		//фильтр по только включённым фактам о пользователе
+		string where = onlyActive ? "WHERE IsActive = 1" : "";
+		command.CommandText = $"""
             SELECT Id, Fact, Category, Source, IsActive, CreatedAtUTC, UpdatedAtUTC
             FROM UserFactMemory
+            {where}
             ORDER BY Id ASC;
             """;
 
@@ -237,16 +246,19 @@ public sealed class DatabaseService
 	}
 
 	//5. чтение системных промптов (преобразование в SystemPrompt)
-	public async Task<IReadOnlyList<SystemPrompt>> GetPromptsAsync()
+	public async Task<IReadOnlyList<SystemPrompt>> GetPromptsAsync(bool onlyActive = false)
 	{
 		var result = new List<SystemPrompt>();
 
 		await using var connection = await OpenConnectionAsync();
 		await using var command = connection.CreateCommand();
 
-		command.CommandText = """
+        //фильтр по только включённым инструкциям
+        string where = onlyActive ? "WHERE IsActive = 1" : "";
+        command.CommandText = $"""
             SELECT Id, Title, Text, Scale, SortOrder, IsActive, CreatedAtUTC, UpdatedAtUTC
             FROM SystemPrompt
+            {where}
             ORDER BY SortOrder ASC, Id ASC;
             """;
 
@@ -294,10 +306,10 @@ public sealed class DatabaseService
 		{
 			DateTimeLoadedAtUTC = DateTime.UtcNow,
 			Settings = await GetSettingsAsync(),
-			Tasks = await GetTasksAsync(),
-			Schedule = await GetScheduleAsync(),
-			Memory = await GetMemoryAsync(),
-			Prompts = await GetPromptsAsync()
+			Tasks = await GetTasksAsync(onlyPending: true),
+			Schedule = await GetScheduleAsync(onlyUpcoming: true),
+			Memory = await GetMemoryAsync(onlyActive: true),
+			Prompts = await GetPromptsAsync(onlyActive: true)
 		};
 	}
 
