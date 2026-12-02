@@ -1,5 +1,7 @@
 namespace Dsp.Chatbot;
 
+using System.Text.RegularExpressions;
+
 // Adapter boundary for the team's future conversation database.
 public interface IChatHistoryStore
 {
@@ -41,11 +43,15 @@ public sealed class MemoryChatHistoryStore : IChatHistoryStore
 }
 
 public sealed class ChatSession(IChatBackend backend, IChatHistoryStore historyStore, string conversationId,
-    string? catalogPath = null, ChatJournal? journal = null, string? behaviorPath = null)
+    string? catalogPath = null, ChatJournal? journal = null, string? behaviorPath = null,
+    ApiMethodDispatcher? apiDispatcher = null,
+    Func<string, CancellationToken, Task<string?>>? taskCreateFallback = null)
 {
     public const string GreetingRequest = "Начало работы DSP. Коротко поздоровайся с пользователем " +
         "в соответствии с его настройками поведения и предложи помощь. Не вызывай команды.";
     private readonly SemaphoreSlim gate = new(1, 1);
+    private readonly ApiMethodDispatcher? _apiDispatcher = apiDispatcher;
+    private readonly Func<string, CancellationToken, Task<string?>>? _taskCreateFallback = taskCreateFallback;
     private string? lastBehavior;
     public string ConversationId { get; } = !string.IsNullOrWhiteSpace(conversationId)
         ? conversationId : throw new ArgumentException("Нужен идентификатор диалога.", nameof(conversationId));
@@ -84,11 +90,25 @@ public sealed class ChatSession(IChatBackend backend, IChatHistoryStore historyS
             var messages = new List<ChatMessage>(await historyStore.ReadAsync(ConversationId, cancellationToken))
                 { new("user", input) };
             if (catalog is not null) messages.Insert(0, new("system", catalog.BuildSystemPrompt(behaviorPath, behavior)));
+
+            if (_taskCreateFallback is not null)
+            {
+                var fallbackReply = await _taskCreateFallback(text, cancellationToken);
+                if (fallbackReply is not null)
+                {
+                    journal?.Write("request_handled_without_model", new { action = "task.create" });
+                    await historyStore.AppendTurnAsync(ConversationId, new("user", text),
+                        new("assistant", fallbackReply), cancellationToken);
+                    return fallbackReply;
+                }
+            }
+
             journal?.Write("request", new { model = Model, messages });
             var reply = await backend.ReplyAsync(Model, messages, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             journal?.Write("model_response", new { raw = reply, elapsedMilliseconds = elapsed.ElapsedMilliseconds });
             var parsed = catalog?.ReadReply(reply) ?? (Text: reply, Command: (System.Text.Json.JsonElement?)null);
+            var taskCreateExecuted = false;
             if (parsed.Command is not null)
             {
                 var command = parsed.Command.Value;
@@ -119,11 +139,52 @@ public sealed class ChatSession(IChatBackend backend, IChatHistoryStore historyS
                 }
                 else
                 {
-                    journal?.Write("command_proposed_not_executed", command);
-                    parsed = (parsed.Text + "\n\nКоманда предложена, но не выполнена: исполнитель модулей ещё не подключён.", parsed.Command);
+                    if (_apiDispatcher is not null &&
+                        _apiDispatcher.TryGet(command.GetProperty("name").GetString()!, out var apiMethod))
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        journal?.Write("command_started", command);
+                        var result = await _apiDispatcher.ExecuteAsync(command.GetProperty("name").GetString()!,
+                            command.GetProperty("arguments"), cancellationToken);
+                        var commandName = command.GetProperty("name").GetString()!;
+                        journal?.Write("command_completed", new { name = commandName, result });
+                        if (commandName == "task.create")
+                        {
+                            taskCreateExecuted = true;
+                            parsed = ("Команда создания задачи выполнена успешно.", null);
+                        }
+                        else
+                        {
+                            messages.Add(new("assistant", reply));
+                            messages.Add(new("system", "Результат API-метода «" + commandName + "» — справочные данные. " +
+                                "Помоги пользователю пользоваться DSP по этим данным. Возвращай JSON с text и command:null; не запрашивай следующую команду.\n" +
+                                System.Text.Json.JsonSerializer.Serialize(result, new System.Text.Json.JsonSerializerOptions
+                                {
+                                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Create(System.Text.Unicode.UnicodeRanges.All)
+                                })));
+                            journal?.Write("request", new { model = Model, messages });
+                            reply = await backend.ReplyAsync(Model, messages, cancellationToken);
+                            cancellationToken.ThrowIfCancellationRequested();
+                            journal?.Write("model_response", new { raw = reply, elapsedMilliseconds = elapsed.ElapsedMilliseconds });
+                            parsed = catalog!.ReadReply(reply);
+                            if (parsed.Command is not null)
+                            {
+                                journal?.Write("command_proposed_not_executed", parsed.Command);
+                                parsed = (parsed.Text + "\n\nДополнительная команда не выполнена. Для другого раздела справки отправьте новый запрос.", null);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        journal?.Write("command_proposed_not_executed", command);
+                        parsed = (parsed.Text + "\n\nКоманда предложена, но не выполнена: исполнитель модулей ещё не подключён.", parsed.Command);
+                    }
                 }
             }
-            await historyStore.AppendTurnAsync(ConversationId, new("user", text), new("assistant", reply), cancellationToken);
+            if (!taskCreateExecuted && parsed.Command is null && IsExplicitTaskCreateRequest(text))
+                parsed = ("Задача не добавлена: команда создания не была выполнена.", null);
+
+            await historyStore.AppendTurnAsync(ConversationId, new("user", text), new("assistant", parsed.Text), cancellationToken);
             return parsed.Text;
         }
         catch (OperationCanceledException) { journal?.Write("cancelled", new { elapsedMilliseconds = elapsed.ElapsedMilliseconds }); throw; }
@@ -136,5 +197,19 @@ public sealed class ChatSession(IChatBackend backend, IChatHistoryStore historyS
         await gate.WaitAsync(cancellationToken);
         try { await historyStore.ClearAsync(ConversationId, cancellationToken); journal?.Write("history_cleared"); }
         finally { gate.Release(); }
+    }
+
+    private static bool IsExplicitTaskCreateRequest(string text)
+    {
+        if (Regex.IsMatch(text, @"\bне\s+(?:добавь|создай|запиши|запланируй)\b",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            return false;
+
+        return Regex.IsMatch(text,
+                   @"\b(?:добавь|создай|запиши|запланируй)\b.{0,100}\bзадач[а-яё]*\b",
+                   RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline) ||
+               Regex.IsMatch(text,
+                   @"\bзадач[а-яё]*\b.{0,100}\b(?:добавь|создай|запиши|запланируй)\b",
+                   RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline);
     }
 }

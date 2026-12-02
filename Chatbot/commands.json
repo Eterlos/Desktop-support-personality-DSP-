@@ -16,6 +16,48 @@
         "required": ["path"],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "task.create",
+      "description": "Создать новую задачу в задачнике. Требуется название, опционально описание, дедлайн (ISO 8601 с локальным смещением часового пояса) и приоритет 1-5.",
+      "enabled": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string", "description": "Название задачи" },
+          "description": { "type": "string", "description": "Дополнительное описание задачи" },
+          "deadline": { "type": "string", "description": "Местное время пользователя в ISO 8601 со смещением, например 2026-12-05T14:00:00+03:00" },
+          "priority": { "type": "integer", "minimum": 1, "maximum": 5, "description": "Приоритет от 1 (высокий) до 5 (низкий)" }
+        },
+        "required": ["title"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "task.delete",
+      "description": "Удалить задачу из задачника по её идентификатору. Требуется поле id (целое число).",
+      "enabled": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "description": "Идентификатор задачи для удаления" }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "task.list",
+      "description": "Получить задачи, разделённые на четыре группы: с дедлайном на сегодня, без дедлайна, просроченные по диапазону и ближайшие по диапазону. Диапазон задаётся параметрами from/to (ISO 8601 UTC), по умолчанию ±2 дня от сегодня.",
+      "enabled": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "from": { "type": "string", "description": "Начало диапазона дат в формате ISO 8601 UTC (по умолчанию сегодня − 2 дня)" },
+          "to": { "type": "string", "description": "Конец диапазона дат в формате ISO 8601 UTC (по умолчанию сегодня + 2 дня)" }
+        },
+        "additionalProperties": false
+      }
     }
   ]
 }
