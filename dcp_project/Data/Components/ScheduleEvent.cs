@@ -6,7 +6,7 @@ public sealed class ScheduleEvent
     public string Title { get; init; } = string.Empty;
     public string? OtherDescription { get; init; }
     public DateTime StartsAtUTC { get; init; }  //время начала
-    public DateTime? EndAtUTC { get; init; } //время окончания
+    public DateTime? EndsAtUTC { get; init; } //время окончания
     public string? RepeatRule { get; init; } //правило для повторения (например: "каждый день", если null — не повторяется)
     public int? RemindMinutesTime { get; init; } //за сколько минут напоминать
     public DateTime CreatedAtUTC { get; init; }
