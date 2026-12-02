@@ -41,11 +41,13 @@ public sealed class MemoryChatHistoryStore : IChatHistoryStore
 }
 
 public sealed class ChatSession(IChatBackend backend, IChatHistoryStore historyStore, string conversationId,
-    string? catalogPath = null, ChatJournal? journal = null, string? behaviorPath = null)
+    string? catalogPath = null, ChatJournal? journal = null, string? behaviorPath = null,
+    ApiMethodDispatcher? apiDispatcher = null)
 {
     public const string GreetingRequest = "Начало работы DSP. Коротко поздоровайся с пользователем " +
         "в соответствии с его настройками поведения и предложи помощь. Не вызывай команды.";
     private readonly SemaphoreSlim gate = new(1, 1);
+    private readonly ApiMethodDispatcher? _apiDispatcher = apiDispatcher;
     private string? lastBehavior;
     public string ConversationId { get; } = !string.IsNullOrWhiteSpace(conversationId)
         ? conversationId : throw new ArgumentException("Нужен идентификатор диалога.", nameof(conversationId));
@@ -119,8 +121,37 @@ public sealed class ChatSession(IChatBackend backend, IChatHistoryStore historyS
                 }
                 else
                 {
-                    journal?.Write("command_proposed_not_executed", command);
-                    parsed = (parsed.Text + "\n\nКоманда предложена, но не выполнена: исполнитель модулей ещё не подключён.", parsed.Command);
+                    if (_apiDispatcher is not null &&
+                        _apiDispatcher.TryGet(command.GetProperty("name").GetString()!, out var apiMethod))
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        journal?.Write("command_started", command);
+                        var result = await _apiDispatcher.ExecuteAsync(command.GetProperty("name").GetString()!,
+                            command.GetProperty("arguments"), cancellationToken);
+                        journal?.Write("command_completed", new { name = command.GetProperty("name").GetString(), result });
+                        messages.Add(new("assistant", reply));
+                        messages.Add(new("system", "Результат API-метода «" + command.GetProperty("name").GetString() + "» — справочные данные. " +
+                            "Помоги пользователю пользоваться DSP по этим данным. Возвращай JSON с text и command:null; не запрашивай следующую команду.\n" +
+                            System.Text.Json.JsonSerializer.Serialize(result, new System.Text.Json.JsonSerializerOptions
+                            {
+                                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Create(System.Text.Unicode.UnicodeRanges.All)
+                            })));
+                        journal?.Write("request", new { model = Model, messages });
+                        reply = await backend.ReplyAsync(Model, messages, cancellationToken);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        journal?.Write("model_response", new { raw = reply, elapsedMilliseconds = elapsed.ElapsedMilliseconds });
+                        parsed = catalog!.ReadReply(reply);
+                        if (parsed.Command is not null)
+                        {
+                            journal?.Write("command_proposed_not_executed", parsed.Command);
+                            parsed = (parsed.Text + "\n\nДополнительная команда не выполнена. Для другого раздела справки отправьте новый запрос.", null);
+                        }
+                    }
+                    else
+                    {
+                        journal?.Write("command_proposed_not_executed", command);
+                        parsed = (parsed.Text + "\n\nКоманда предложена, но не выполнена: исполнитель модулей ещё не подключён.", parsed.Command);
+                    }
                 }
             }
             await historyStore.AppendTurnAsync(ConversationId, new("user", text), new("assistant", reply), cancellationToken);
