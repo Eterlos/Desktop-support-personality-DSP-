@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows.Threading;
 using Dsp.Chatbot;
+using dcp_project.Data;
 
 namespace dcp_project;
 
@@ -30,8 +31,13 @@ public partial class ChatWindow : Window
     {
         var conversationId = Guid.NewGuid().ToString();
         _journal = new ChatJournal(conversationId);
+
+        var database = new DatabaseService();
+        var dispatcher = new ApiMethodDispatcher();
+        ApiMethodRegistration.RegisterAll(dispatcher, database);
+
         _session = new ChatSession(_backend, new MemoryChatHistoryStore(), conversationId,
-            Path.Combine(AppContext.BaseDirectory, "commands.json"), _journal);
+            Path.Combine(AppContext.BaseDirectory, "commands.json"), _journal, apiDispatcher: dispatcher);
         InitializeComponent();
         _timer.Tick += (_, _) => UpdateElapsed();
         Loaded += async (_, _) => await PrepareAsync();
