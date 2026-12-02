@@ -66,7 +66,7 @@ public sealed class DatabaseService
                 Title TEXT NOT NULL,
                 OtherDescription TEXT,
                 StartsAtUTC TEXT NOT NULL,
-                EndsAtUTC TEXT,
+                EndAtUTC TEXT,
                 RepeatRule TEXT,
                 RemindMinutesTime INTEGER,
                 CreatedAtUTC TEXT NOT NULL,
@@ -181,19 +181,14 @@ public sealed class DatabaseService
 		await using var connection = await OpenConnectionAsync();
 		await using var command = connection.CreateCommand();
 
-		//фильтр по только предстоящим событиям или событиям с правилом повторения
-		string where = onlyUpcoming ? "WHERE StartsAtUTC >= @now OR EndsAtUTC >= @now OR (RepeatRule IS NOT NULL AND trim(RepeatRule) <> '')" : "";
+		//фильтр по только предстоящихм событиям или событиям с правилом повторения
+		string where = onlyUpcoming ? "WHERE StartsAtUTC >= @now OR (RepeatRule IS NOT NULL AND trim(RepeatRule) <> '')" : "";
 		command.CommandText = $"""
-            SELECT Id, Title, OtherDescription, StartsAtUTC, EndsAtUTC, RepeatRule, RemindMinutesTime, CreatedAtUTC, UpdatedAtUTC
+            SELECT Id, Title, OtherDescription, StartsAtUTC, EndAtUTC, RepeatRule, RemindMinutesTime, CreatedAtUTC, UpdatedAtUTC
             FROM ScheduleEvent
             {where}
             ORDER BY StartsAtUTC ASC;
             """;
-
-		if (onlyUpcoming)
-		{
-			AddParameter(command, "@now", ToDatabaseDate(DateTime.UtcNow));
-		}
 
 		await using var reader = await command.ExecuteReaderAsync();
 
@@ -205,7 +200,7 @@ public sealed class DatabaseService
 				Title = reader.GetString(1),
 				OtherDescription = reader.IsDBNull(2) ? null : reader.GetString(2),
 				StartsAtUTC = FromDatabaseDate(reader.GetString(3)),
-				EndsAtUTC = reader.IsDBNull(4) ? null : FromDatabaseDate(reader.GetString(4)),
+				EndAtUTC = reader.IsDBNull(4) ? null : FromDatabaseDate(reader.GetString(4)),
 				RepeatRule = reader.IsDBNull(5) ? null : reader.GetString(5),
 				RemindMinutesTime = reader.IsDBNull(6) ? null : reader.GetInt32(6),
 				CreatedAtUTC = FromDatabaseDate(reader.GetString(7)),
@@ -344,9 +339,7 @@ public sealed class DatabaseService
 		AddParameter(command, "@created", ToDatabaseDate(task.CreatedAtUTC == default ? now : task.CreatedAtUTC));
 		AddParameter(command, "@updated", ToDatabaseDate(now));
 
-		int id = Convert.ToInt32(await command.ExecuteScalarAsync());
-        NotifyDataChanged(); //уведомление об изменении данных
-        return id;
+		return Convert.ToInt32(await command.ExecuteScalarAsync());
 	}
 
 	//9. изменение задачи
@@ -376,13 +369,8 @@ public sealed class DatabaseService
 		AddParameter(command, "@status", task.Status.ToString());
 		AddParameter(command, "@updated", ToDatabaseDate(DateTime.UtcNow));
 
-		bool changed = await command.ExecuteNonQueryAsync() > 0;
-		if (changed)
-		{
-            NotifyDataChanged(); //уведомление об изменении данных
-        }
-		return changed;
-    }
+		return await command.ExecuteNonQueryAsync() > 0;
+	}
 
 	//10. удаление задачи
 	public async Task<bool> DeleteTaskAsync(int id)
@@ -400,7 +388,7 @@ public sealed class DatabaseService
 
 		command.CommandText = """
             INSERT INTO ScheduleEvent
-            (Title, OtherDescription, StartsAtUTC, EndsAtUTC,
+            (Title, OtherDescription, StartsAtUTC, EndAtUTC,
              RepeatRule, RemindMinutesTime, CreatedAtUTC, UpdatedAtUTC)
             VALUES
             (@title, @description, @starts, @ends,
@@ -411,16 +399,14 @@ public sealed class DatabaseService
 		AddParameter(command, "@title", RequireText(item.Title, nameof(item.Title)));
 		AddParameter(command, "@description", item.OtherDescription);
 		AddParameter(command, "@starts", ToDatabaseDate(item.StartsAtUTC));
-		AddParameter(command, "@ends", DbDate(item.EndsAtUTC));
+		AddParameter(command, "@ends", DbDate(item.EndAtUTC));
 		AddParameter(command, "@repeat", item.RepeatRule);
 		AddParameter(command, "@remind", item.RemindMinutesTime);
 		AddParameter(command, "@created", ToDatabaseDate(
 			item.CreatedAtUTC == default ? now : item.CreatedAtUTC));
 		AddParameter(command, "@updated", ToDatabaseDate(now));
 
-		int id = Convert.ToInt32(await command.ExecuteScalarAsync());
-        NotifyDataChanged(); //уведомление об изменении данных
-        return id;
+		return Convert.ToInt32(await command.ExecuteScalarAsync());
 	}
 
 	//12. изменение события расписания
@@ -434,7 +420,7 @@ public sealed class DatabaseService
                 Title = @title,
                 OtherDescription = @description,
                 StartsAtUTC = @starts,
-                EndsAtUTC = @ends,
+                EndAtUTC = @ends,
                 RepeatRule = @repeat,
                 RemindMinutesTime = @remind,
                 UpdatedAtUTC = @updated
@@ -445,18 +431,13 @@ public sealed class DatabaseService
 		AddParameter(command, "@title", RequireText(item.Title, nameof(item.Title)));
 		AddParameter(command, "@description", item.OtherDescription);
 		AddParameter(command, "@starts", ToDatabaseDate(item.StartsAtUTC));
-		AddParameter(command, "@ends", DbDate(item.EndsAtUTC));
+		AddParameter(command, "@ends", DbDate(item.EndAtUTC));
 		AddParameter(command, "@repeat", item.RepeatRule);
 		AddParameter(command, "@remind", item.RemindMinutesTime);
 		AddParameter(command, "@updated", ToDatabaseDate(DateTime.UtcNow));
 
-        bool changed = await command.ExecuteNonQueryAsync() > 0;
-        if (changed)
-        {
-            NotifyDataChanged(); //уведомление об изменении данных
-        }
-        return changed;
-    }
+		return await command.ExecuteNonQueryAsync() > 0;
+	}
 
 	//13. удаление события расписания
 	public async Task<bool> DeleteScheduleEventAsync(int id)
@@ -488,9 +469,7 @@ public sealed class DatabaseService
 			item.CreatedAtUTC == default ? now : item.CreatedAtUTC));
 		AddParameter(command, "@updated", ToDatabaseDate(now));
 
-		int id = Convert.ToInt32(await command.ExecuteScalarAsync());
-        NotifyDataChanged(); //уведомление об изменении данных
-		return id; 
+		return Convert.ToInt32(await command.ExecuteScalarAsync());
 	}
 
 	//15. изменение факта в памяти
@@ -516,13 +495,8 @@ public sealed class DatabaseService
 		AddParameter(command, "@active", item.IsActive ? 1 : 0);
 		AddParameter(command, "@updated", ToDatabaseDate(DateTime.UtcNow));
 
-        bool changed = await command.ExecuteNonQueryAsync() > 0;
-        if (changed)
-        {
-            NotifyDataChanged(); //уведомление об изменении данных
-        }
-        return changed;
-    }
+		return await command.ExecuteNonQueryAsync() > 0;
+	}
 
 	//16. удаление факта из памяти
 	public async Task<bool> DeleteMemoryAsync(int id)
@@ -555,9 +529,7 @@ public sealed class DatabaseService
 			item.CreatedAtUTC == default ? now : item.CreatedAtUTC));
 		AddParameter(command, "@updated", ToDatabaseDate(now));
 
-		int id = Convert.ToInt32(await command.ExecuteScalarAsync()); 
-        NotifyDataChanged(); //уведомление об изменении данных
-		return id;
+		return Convert.ToInt32(await command.ExecuteScalarAsync());
 	}
 
 	//18. изменение системного промпта
@@ -585,13 +557,8 @@ public sealed class DatabaseService
 		AddParameter(command, "@active", item.IsActive ? 1 : 0);
 		AddParameter(command, "@updated", ToDatabaseDate(DateTime.UtcNow));
 
-        bool changed = await command.ExecuteNonQueryAsync() > 0;
-        if (changed)
-        {
-            NotifyDataChanged(); //уведомление об изменении данных
-        }
-        return changed;
-    }
+		return await command.ExecuteNonQueryAsync() > 0;
+	}
 
 	//19. удаление системного промпта
 	public async Task<bool> DeletePromptAsync(int id)
@@ -615,9 +582,8 @@ public sealed class DatabaseService
 		AddParameter(command, "@value", value);
 		AddParameter(command, "@updatedtime", ToDatabaseDate(DateTime.UtcNow));
 
-        await command.ExecuteNonQueryAsync();
-		NotifyDataChanged(); //уведомление об изменении данных
-    }
+		await command.ExecuteNonQueryAsync();
+	}
 
 	//21. удаление настройки
 	public async Task<bool> DeleteSettingAsync(string key)
@@ -628,13 +594,8 @@ public sealed class DatabaseService
 		command.CommandText = "DELETE FROM Settings WHERE SettingKey = @key;";
 		AddParameter(command, "@key", key);
 
-        bool deleted = await command.ExecuteNonQueryAsync() > 0;
-        if (deleted)
-        {
-            NotifyDataChanged(); //уведомление об изменении данных
-        }
-        return deleted;
-    }
+		return await command.ExecuteNonQueryAsync() > 0;
+	}
 
 	//22. общий внутренний метод удаления по id
 	private async Task<bool> DeleteByIdAsync(string table, int id)
@@ -657,16 +618,6 @@ public sealed class DatabaseService
 		command.CommandText = $"DELETE FROM {table} WHERE Id = @id;";
 		AddParameter(command, "@id", id);
 
-        bool deleted = await command.ExecuteNonQueryAsync() > 0;
-        if (deleted)
-        {
-            NotifyDataChanged(); //уведомление об изменении данных
-        }
-        return deleted;
-    }
-
-	//оповещение об обновлении
-	public event Action? DataChanged;
-	//вызов оповещения (без отдельной проверки на null)
-	private void NotifyDataChanged() => DataChanged?.Invoke();
+		return await command.ExecuteNonQueryAsync() > 0;
+	}
 }
