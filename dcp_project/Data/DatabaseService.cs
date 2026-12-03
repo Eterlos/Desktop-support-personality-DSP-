@@ -1,8 +1,11 @@
 //создание БД, выполнение запросов и сборка DataBox
 
+using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Collections.ObjectModel;
+using System.Security.Cryptography; //для хэша
 using Microsoft.Data.Sqlite;
 using dcp_project.Data.Components;
 
@@ -11,6 +14,8 @@ namespace dcp_project.Data;
 public sealed class DatabaseService
 {
     private readonly string _connectionString; //строка подключения к БД
+
+    private readonly string _musicDirectory; //служебная папка с музыкальными треками
 
     public DatabaseService(string? databasePath = null)
     {
@@ -25,6 +30,8 @@ public sealed class DatabaseService
             DataSource = databasePath,
             ForeignKeys = true
         }.ToString();
+
+        _musicDirectory = Path.Combine(string.IsNullOrEmpty(directory) ? "." : directory, "music");
     }
     //открытие подключения
     private async Task<SqliteConnection> OpenConnectionAsync()
@@ -100,6 +107,20 @@ public sealed class DatabaseService
                 SettingValue TEXT NOT NULL, 
                 UpdatedAtUTC TEXT NOT NULL
             );
+            
+            CREATE TABLE IF NOT EXISTS Track (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                Title TEXT NOT NULL,
+                Artist TEXT,
+                FilePath TEXT NOT NULL,
+                OriginalFileName TEXT NOT NULL,
+                FileSizeBytes INTEGER NOT NULL
+                    CHECK (FileSizeBytes > 0),
+                Duration INTEGER NOT NULL
+                    CHECK (Duration > 0),
+                Hash TEXT NOT NULL UNIQUE,
+                AddedAtUTC TEXT NOT NULL
+            );
             """;
         await command.ExecuteNonQueryAsync();
     }
@@ -133,6 +154,25 @@ public sealed class DatabaseService
     private static void AddParameter(SqliteCommand command, string name, object? value)
     {
         command.Parameters.AddWithValue(name, DbValue(value));
+    }
+
+    //вспомогательные методы для хэша
+    //вычисление хэша определённого файла по его файловому пути
+    private static async Task<string> ComputeHashAsync(string path)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true); //открывает файл для чтения с буфером заданного размера
+        byte[] hash = await SHA256.HashDataAsync(stream); //берёт открытый поток и вычисляет хэш с помощью хэш-функции SHA256
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+    //нахождение id определённого музыкального трека по его хэшу
+    private async Task<int?> FindTrackIdByHashAsync(string hash)
+    {
+        await using var connection = await OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT Id FROM Track WHERE Hash = @hash;";
+        AddParameter(command, "@hash", hash);
+        object? value = await command.ExecuteScalarAsync(); //получение ровно одного значения
+        return value == null || value == DBNull.Value ? null : Convert.ToInt32(value);
     }
 
     //2. чтение задач (преобразование в UserTask)
@@ -192,9 +232,7 @@ public sealed class DatabaseService
             """;
 
         if (onlyUpcoming)
-        {
             AddParameter(command, "@now", ToDatabaseDate(DateTime.UtcNow));
-        }
 
         await using var reader = await command.ExecuteReaderAsync();
 
@@ -381,9 +419,7 @@ public sealed class DatabaseService
 
         bool changed = await command.ExecuteNonQueryAsync() > 0;
         if (changed)
-        {
             NotifyDataChanged(); //уведомление об изменении данных
-        }
         return changed;
     }
 
@@ -456,9 +492,7 @@ public sealed class DatabaseService
 
         bool changed = await command.ExecuteNonQueryAsync() > 0;
         if (changed)
-        {
             NotifyDataChanged(); //уведомление об изменении данных
-        }
         return changed;
     }
 
@@ -522,9 +556,7 @@ public sealed class DatabaseService
 
         bool changed = await command.ExecuteNonQueryAsync() > 0;
         if (changed)
-        {
             NotifyDataChanged(); //уведомление об изменении данных
-        }
         return changed;
     }
 
@@ -592,9 +624,7 @@ public sealed class DatabaseService
 
         bool changed = await command.ExecuteNonQueryAsync() > 0;
         if (changed)
-        {
             NotifyDataChanged(); //уведомление об изменении данных
-        }
         return changed;
     }
 
@@ -635,9 +665,7 @@ public sealed class DatabaseService
 
         bool deleted = await command.ExecuteNonQueryAsync() > 0;
         if (deleted)
-        {
             NotifyDataChanged(); //уведомление об изменении данных
-        }
         return deleted;
     }
 
@@ -646,13 +674,12 @@ public sealed class DatabaseService
     {
         //названия таблиц передаются только из методов этого класса.
         var allowedTables = new HashSet<string>
-    {
-      "UserTask",
-      "ScheduleEvent",
-      "UserFactMemory",
-      "SystemPrompt"
-    };
-
+        {
+            "UserTask",
+            "ScheduleEvent",
+            "UserFactMemory",
+            "SystemPrompt"
+        };
 
         if (!allowedTables.Contains(table))
             throw new ArgumentException("Недопустимое имя таблицы!", nameof(table));
@@ -665,14 +692,150 @@ public sealed class DatabaseService
 
         bool deleted = await command.ExecuteNonQueryAsync() > 0;
         if (deleted)
-        {
             NotifyDataChanged(); //уведомление об изменении данных
+        return deleted; 
+    }
+
+    //23. чтение музыкальных треков
+    public async Task<IReadOnlyList<Track>> GetTracksAsync()
+    {
+        var result = new List<Track>();
+
+        await using var connection = await OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+
+        command.CommandText = """
+            SELECT Id, Title, Artist, FilePath, OriginalFileName, FileSizeBytes, Duration, Hash, AddedAtUTC
+            FROM Track
+            ORDER BY AddedAtUTC ASC, Id ASC;
+            """;
+
+        await using var reader = await command.ExecuteReaderAsync();
+
+        while (await reader.ReadAsync())
+        {
+            result.Add(new Track
+            {
+                Id = reader.GetInt32(0),
+                Title = reader.GetString(1),
+                Artist = reader.IsDBNull(2) ? null : reader.GetString(2),
+                FilePath = reader.GetString(3),
+                OriginalFileName = reader.GetString(4),
+                FileSizeBytes = reader.GetInt64(5),
+                Duration = TimeSpan.FromMilliseconds(reader.GetInt64(6)),
+                Hash = reader.GetString(7),
+                AddedAtUTC = FromDatabaseDate(reader.GetString(8))
+            });
         }
-        return deleted;
+        return result.AsReadOnly();
+    }
+
+    //24. добавление музыкального трека
+    public async Task<(int Id, bool Added)> AddTrackAsync(string sourceFilePath, string title, string? artist, TimeSpan duration)
+    {
+        if (duration.TotalMilliseconds < 1)
+            throw new ArgumentOutOfRangeException(nameof(duration), "Длительность трека должна быть положительной");
+
+        title = RequireText(title, nameof(title));
+        if (string.IsNullOrWhiteSpace(sourceFilePath) || !File.Exists(sourceFilePath))
+            throw new FileNotFoundException("Файл трека не найден!", sourceFilePath);
+
+        //проверка пустого файла
+        var info = new FileInfo(sourceFilePath);
+        if (info.Length == 0)
+            throw new ArgumentException("Музыкальный файл пуст", nameof(sourceFilePath));
+
+        string hash = await ComputeHashAsync(sourceFilePath);
+        //если такой трек уже есть, то просто возвращаем id уже имеющегося
+        int? existingId = await FindTrackIdByHashAsync(hash);
+        if (existingId.HasValue)
+            return (existingId.Value, false);
+
+        //копирование файла в служебную папку с музыкой
+        Directory.CreateDirectory(_musicDirectory);
+        string storedPath = Path.Combine(_musicDirectory, hash + info.Extension.ToLowerInvariant()); //уникальное имя файла
+        //если копия уже на диске, то повторно копировать не надо
+        if (!File.Exists(storedPath))
+            File.Copy(sourceFilePath, storedPath); 
+
+        int id;
+        try
+        {
+            await using var connection = await OpenConnectionAsync();
+            await using var command = connection.CreateCommand();
+
+            //добавление файла в таблицу Track
+            command.CommandText = """
+            INSERT INTO Track
+            (Title, Artist, FilePath, OriginalFileName, FileSizeBytes, Duration, Hash, AddedAtUTC)
+            VALUES
+            (@title, @artist, @path, @original, @size, @duration, @hash, @added);
+            SELECT last_insert_rowid();
+            """;
+
+            AddParameter(command, "@title", title);
+            AddParameter(command, "@artist", string.IsNullOrWhiteSpace(artist) ? null : artist.Trim());
+            AddParameter(command, "@path", storedPath);
+            AddParameter(command, "@original", info.Name);
+            AddParameter(command, "@size", info.Length);
+            AddParameter(command, "@duration", (long)duration.TotalMilliseconds);
+            AddParameter(command, "@hash", hash);
+            AddParameter(command, "@added", ToDatabaseDate(DateTime.UtcNow));
+
+            id = Convert.ToInt32(await command.ExecuteScalarAsync());
+        }
+        catch
+        {
+            //файл удаляется, если трека с таким хэшем в БД не появилось (например, если произошла какая-то ошибка или баг)
+            if (await FindTrackIdByHashAsync(hash) == null)
+                File.Delete(storedPath);
+            throw;
+        }
+
+        NotifyTracksChanged(); //уведомление об изменении списка треков
+        return (id, true);
+    }
+
+    //25. удаление трека (как из БД, так и из диска)
+    public async Task<bool> DeleteTrackAsync(int id)
+    {
+        await using var connection = await OpenConnectionAsync(); //открывается соединение
+
+        string? filePath;
+        await using (var selectCommand = connection.CreateCommand())
+        {
+            selectCommand.CommandText = "SELECT FilePath FROM Track WHERE Id = @id;";
+            AddParameter(selectCommand, "@id", id);
+            filePath = await selectCommand.ExecuteScalarAsync() as string;
+        }
+        if (filePath == null)
+            return false;
+
+        await using var deleteCommand = connection.CreateCommand();
+        deleteCommand.CommandText = "DELETE FROM Track WHERE Id = @id;";
+        AddParameter(deleteCommand, "@id", id);
+        if (await deleteCommand.ExecuteNonQueryAsync() == 0)
+            return false;
+
+        //удаление файла с диска
+        try
+        {
+            File.Delete(filePath);
+        }
+        //если файл занят (например, играет в плеере), то он останется на диске, но из БД трек уже удалён
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+
+        NotifyTracksChanged(); //уведомление об изменении списка треков
+        return true;
     }
 
     //оповещение об обновлении
     public event Action? DataChanged;
     //вызов оповещения (без отдельной проверки на null)
     private void NotifyDataChanged() => DataChanged?.Invoke();
+
+    //отдельный сигнал по музыкальным трекам для плеера
+    public event Action? TracksChanged;
+    private void NotifyTracksChanged() => TracksChanged?.Invoke();
 }

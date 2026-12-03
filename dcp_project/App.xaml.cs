@@ -2,6 +2,8 @@
 using System.Data;
 using System.Windows;
 
+//using dcp_project.Data;
+
 namespace dcp_project;
 
 /// <summary>
@@ -21,6 +23,7 @@ public partial class App : Application
         {
             Database = new DatabaseService();
             DataBox = await DataBoxProvider.CreateAsync(Database);
+
         }
         catch (Exception ex)
         {
