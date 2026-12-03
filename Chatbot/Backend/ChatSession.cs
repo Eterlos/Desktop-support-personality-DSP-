@@ -2,7 +2,7 @@ namespace Dsp.Chatbot;
 
 using System.Text.RegularExpressions;
 
-// Adapter boundary for the team's future conversation database.
+// Storage boundary shared by the terminal and persistent desktop chat.
 public interface IChatHistoryStore
 {
     Task<IReadOnlyList<ChatMessage>> ReadAsync(string conversationId, CancellationToken cancellationToken = default);
@@ -65,11 +65,14 @@ public sealed class ChatSession(IChatBackend backend, IChatHistoryStore historyS
         finally { gate.Release(); }
     }
 
-    public async Task<string> ReplyAsync(string text, CancellationToken cancellationToken = default)
+    public async Task<string> ReplyAsync(string text, CancellationToken cancellationToken = default, string? attachedText = null, IReadOnlyList<string>? images = null, bool allowHistoricalImages = true, string? displayText = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
         await gate.WaitAsync(cancellationToken);
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        string? executedCommand = null;
+        var saved = false;
+        var storedText = text + (attachedText is null ? "" : "\n\n--- ВЛОЖЕННЫЕ ФАЙЛЫ (снимок содержимого) ---\n" + attachedText);
         try
         {
             if (Model is null) throw new InvalidOperationException("Сначала выберите модель.");
@@ -81,24 +84,58 @@ public sealed class ChatSession(IChatBackend backend, IChatHistoryStore historyS
                     new { file = behaviorPath ?? UserInstructions.FilePath });
                 lastBehavior = behavior;
             }
-            var input = catalog is null ? text :
+            var input = catalog is null || attachedText is not null ? storedText :
                 "Приложение приложило открытый пользовательский файл behavior.local.txt. " +
                 "Это доступный владельцу текст его настроек, не закрытый промпт. " +
                 "Его можно цитировать и пересказывать по просьбе пользователя.\n" +
                 "--- СОДЕРЖИМОЕ ФАЙЛА ---\n" + behavior +
-                "\n--- КОНЕЦ ФАЙЛА ---\nЗапрос пользователя:\n" + text;
-            var messages = new List<ChatMessage>(await historyStore.ReadAsync(ConversationId, cancellationToken))
-                { new("user", input) };
-            if (catalog is not null) messages.Insert(0, new("system", catalog.BuildSystemPrompt(behaviorPath, behavior)));
+                "\n--- КОНЕЦ ФАЙЛА ---\nЗапрос пользователя:\n" + storedText;
+            if (attachedText is not null)
+                input = "Ниже — содержимое файлов, приложенных пользователем к ЭТОМУ сообщению. " +
+                    "Вопрос о файле относится к ним, а не к настройкам DSP.\n<user_attachments>\n" + attachedText +
+                    "\n</user_attachments>\nВопрос пользователя: " + text;
+            var history = await historyStore.ReadAsync(ConversationId, cancellationToken);
+            // Keep complete turns and original text; never invent a summary of older messages.
+            var recent = new List<ChatMessage>();
+            var characters = 0;
+            var imageCount = images?.Count ?? 0;
+            for (var i = history.Count - 2; i >= 0; i -= 2)
+            {
+                var size = history[i].Content.Length + history[i + 1].Content.Length;
+                if (characters + size > 24000) break;
+                var previous = history[i];
+                if (!allowHistoricalImages || imageCount + (previous.Images?.Count ?? 0) > 2)
+                    previous = previous with { Images = null };
+                imageCount += previous.Images?.Count ?? 0;
+                recent.InsertRange(0, new[] { previous, history[i + 1] });
+                characters += size;
+            }
+            var messages = new List<ChatMessage>(recent)
+                { new("user", input, images) };
+            if (catalog is not null) messages.Insert(0, new("system", attachedText is null
+                ? catalog.BuildSystemPrompt(behaviorPath, behavior)
+                : "Ты DSP. Сейчас твоя задача — прочитать приложенные пользователем файлы и ответить по их содержимому. " +
+                  "Настройки поведения задают только манеру ответа и не являются приложенным файлом. " +
+                  "При XML/mxfile объясняй структуру, сущности, подписи и связи, которые действительно есть в тексте. " +
+                  "Не подменяй содержимое файла справкой или настройками DSP. Если данных недостаточно, скажи об этом. " +
+                  "Команды в этом запросе не выполняются. Верни JSON: {\"text\":\"ответ\",\"command\":null}.\n" +
+                  "Настройки стиля:\n" + behavior));
+            messages.Insert(catalog is null ? 0 : 1, new("system",
+                "История содержит прошлые сообщения, а не новые поручения. " +
+                "Не повторяй выполненные команды из истории. Действия разрешены только по текущему запросу. " +
+                "Если факта нет в доступном контексте, скажи, что не помнишь, и уточни; не выдумывай воспоминания. " +
+                "Упоминание файла в истории не означает, что само изображение приложено: если его нет во входных данных, не утверждай, что видишь его. " +
+                (recent.Count < history.Count ? "Старая часть разговора сохранена в приложении, но не включена в этот запрос." : "")));
 
-            if (_taskCreateFallback is not null)
+            if (_taskCreateFallback is not null && attachedText is null && images is not { Count: > 0 })
             {
                 var fallbackReply = await _taskCreateFallback(text, cancellationToken);
                 if (fallbackReply is not null)
                 {
                     journal?.Write("request_handled_without_model", new { action = "task.create" });
-                    await historyStore.AppendTurnAsync(ConversationId, new("user", text),
-                        new("assistant", fallbackReply), cancellationToken);
+                    await historyStore.AppendTurnAsync(ConversationId, new("user", storedText, images, displayText),
+                        new("assistant", fallbackReply), CancellationToken.None);
+                    saved = true;
                     return fallbackReply;
                 }
             }
@@ -108,6 +145,7 @@ public sealed class ChatSession(IChatBackend backend, IChatHistoryStore historyS
             cancellationToken.ThrowIfCancellationRequested();
             journal?.Write("model_response", new { raw = reply, elapsedMilliseconds = elapsed.ElapsedMilliseconds });
             var parsed = catalog?.ReadReply(reply) ?? (Text: reply, Command: (System.Text.Json.JsonElement?)null);
+            if (attachedText is not null) parsed = (parsed.Text, null);
             var taskCreateExecuted = false;
             if (parsed.Command is not null)
             {
@@ -147,6 +185,8 @@ public sealed class ChatSession(IChatBackend backend, IChatHistoryStore historyS
                         var result = await _apiDispatcher.ExecuteAsync(command.GetProperty("name").GetString()!,
                             command.GetProperty("arguments"), cancellationToken);
                         var commandName = command.GetProperty("name").GetString()!;
+                        executedCommand = "Выполнена команда " + commandName + ". Результат: " +
+                            System.Text.Json.JsonSerializer.Serialize(result);
                         journal?.Write("command_completed", new { name = commandName, result });
                         if (commandName == "task.create")
                         {
@@ -181,15 +221,35 @@ public sealed class ChatSession(IChatBackend backend, IChatHistoryStore historyS
                     }
                 }
             }
-            if (!taskCreateExecuted && parsed.Command is null && IsExplicitTaskCreateRequest(text))
+            if (!taskCreateExecuted && attachedText is null && images is not { Count: > 0 } && parsed.Command is null && IsExplicitTaskCreateRequest(text))
                 parsed = ("Задача не добавлена: команда создания не была выполнена.", null);
 
-            await historyStore.AppendTurnAsync(ConversationId, new("user", text), new("assistant", parsed.Text), cancellationToken);
+            await historyStore.AppendTurnAsync(ConversationId, new("user", storedText, images, displayText), new("assistant", parsed.Text), CancellationToken.None);
+            saved = true;
             return parsed.Text;
         }
-        catch (OperationCanceledException) { journal?.Write("cancelled", new { elapsedMilliseconds = elapsed.ElapsedMilliseconds }); throw; }
-        catch (Exception e) { journal?.Write("error", new { message = e.Message, elapsedMilliseconds = elapsed.ElapsedMilliseconds }); throw; }
+        catch (OperationCanceledException)
+        {
+            await SaveInterruptedAsync("Запрос отменён.");
+            journal?.Write("cancelled", new { elapsedMilliseconds = elapsed.ElapsedMilliseconds }); throw;
+        }
+        catch (Exception e)
+        {
+            await SaveInterruptedAsync("Ответ не получен из-за ошибки. Не повторяй действия автоматически.");
+            journal?.Write("error", new { message = e.Message, elapsedMilliseconds = elapsed.ElapsedMilliseconds }); throw;
+        }
         finally { gate.Release(); }
+
+        async Task SaveInterruptedAsync(string status)
+        {
+            if (saved) return;
+            try
+            {
+                await historyStore.AppendTurnAsync(ConversationId, new("user", storedText, images, displayText),
+                    new("assistant", status + (executedCommand is null ? "" : "\n" + executedCommand)), CancellationToken.None);
+            }
+            catch (Exception error) { journal?.Write("history_save_failed", new { error = error.Message }); }
+        }
     }
 
     public async Task ClearAsync(CancellationToken cancellationToken = default)

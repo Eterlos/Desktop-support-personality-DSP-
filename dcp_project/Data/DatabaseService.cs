@@ -123,6 +123,24 @@ public sealed class DatabaseService
             );
             """;
         await command.ExecuteNonQueryAsync();
+        // Preserve existing installations when upgrading the schedule column name.
+        command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('ScheduleEvent') WHERE name='EndAtUTC'";
+        var oldColumn = Convert.ToInt32(await command.ExecuteScalarAsync()) > 0;
+        command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('ScheduleEvent') WHERE name='EndsAtUTC'";
+        var newColumn = Convert.ToInt32(await command.ExecuteScalarAsync()) > 0;
+        if (oldColumn && !newColumn)
+        {
+            var path = new SqliteConnectionStringBuilder(_connectionString).DataSource;
+            if (path != ":memory:")
+            {
+                var backupPath = path + ".pre-endsatutc-" + Guid.NewGuid().ToString("N") + ".db";
+                await using var backup = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = backupPath }.ToString());
+                await backup.OpenAsync();
+                connection.BackupDatabase(backup);
+            }
+            command.CommandText = "ALTER TABLE ScheduleEvent RENAME COLUMN EndAtUTC TO EndsAtUTC";
+            await command.ExecuteNonQueryAsync();
+        }
     }
 
     //преобразование даты в строку для бД

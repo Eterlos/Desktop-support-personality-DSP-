@@ -65,6 +65,15 @@ internal static class LocalOllama
             throw new InvalidOperationException($"Не удалось загрузить {model} (HTTP {(int)response.StatusCode}).");
     }
 
+    internal static async Task<ModelInputCapabilities> GetCapabilitiesAsync(string model, CancellationToken ct)
+    {
+        using var client = CreateClient();
+        using var response = await client.PostAsJsonAsync("api/show", new { model }, ct);
+        response.EnsureSuccessStatusCode();
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        return ModelInputCapabilities.Parse(json.RootElement);
+    }
+
     private static HttpClient CreateClient() => new(new HttpClientHandler { AllowAutoRedirect = false })
     {
         BaseAddress = new Uri("http://localhost:11434/"), Timeout = TimeSpan.FromMinutes(2)

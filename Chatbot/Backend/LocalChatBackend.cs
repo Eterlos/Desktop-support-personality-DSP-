@@ -68,7 +68,10 @@ public sealed class LocalChatBackend : IChatBackend, IDisposable
         var payload = new Dictionary<string, object>
         {
             ["model"] = model,
-            ["messages"] = messages.Select(message => new { role = message.Role, content = message.Content }),
+            ["messages"] = messages.Select(message => new { role = message.Role, content = message.Images is { Count: > 0 }
+                ? (object)new object[] { new { type = "text", text = message.Content } }
+                    .Concat(message.Images.Select(url => (object)new { type = "image_url", image_url = new { url } })).ToArray()
+                : message.Content }),
             ["stream"] = false
         };
         if (jsonResponses) payload["response_format"] = new { type = "json_object" };

@@ -61,3 +61,6 @@ dsp-work.txt
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Whisper speech recognition weights (runtime files stay outside Git)
+**/ggml-*.bin

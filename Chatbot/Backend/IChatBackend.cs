@@ -1,6 +1,6 @@
 namespace Dsp.Chatbot;
 
-public sealed record ChatMessage(string Role, string Content);
+public sealed record ChatMessage(string Role, string Content, IReadOnlyList<string>? Images = null, string? DisplayText = null);
 
 public interface IChatBackend
 {
