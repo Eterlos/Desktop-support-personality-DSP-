@@ -33,7 +33,7 @@ public partial class MainWindow : Window
     private ChatWindow? _chatWindow;
     private BufferWindow? _bufferWindow;
     private CalendarWindow? _calendarWindow;
-    private readonly DatabaseService _database = new();
+    private readonly DatabaseService _database;
     private readonly SemaphoreSlim _databaseWriteLock = new(1, 1);
     private bool _storageInitialized;
     private bool _isRestoringState;
@@ -55,8 +55,10 @@ public partial class MainWindow : Window
     private int _currentTrackIndex = -1;
     private bool _isPlaying = false;
 
-    public MainWindow()
+    public MainWindow(DatabaseService database, ChatWindow chatWindow)
     {
+        _database = database;
+        _chatWindow = chatWindow;
         InitializeComponent();
         Loaded += MainWindow_Loaded;
         Closing += MainWindow_Closing;
@@ -106,7 +108,7 @@ public partial class MainWindow : Window
         // Добавляем обработчик нажатия ПРАВОЙ кнопки мыши для крестового меню
         AssistantImage.MouseRightButtonDown += AssistantImage_MouseRightButtonDown;
 
-        _chatWindow = new ChatWindow { Owner = this };
+        _chatWindow!.Owner = this;
         _chatWindow.ApiMethodExecuted += ChatWindow_ApiMethodExecuted;
         _ = _chatWindow.PrepareAsync();
         Closed += (_, _) =>
@@ -120,7 +122,6 @@ public partial class MainWindow : Window
     {
         try
         {
-            await _database.InitializeAsync();
             _storageInitialized = true;
             var settings = await _database.GetSettingsAsync();
             _isRestoringState = true;
@@ -196,11 +197,14 @@ public partial class MainWindow : Window
         e.Cancel = true;
         if (_closeSaveInProgress) return;
         _closeSaveInProgress = true;
+        if (_chatWindow is not null) await _chatWindow.ShutdownAsync();
         await PersistAllStateAsync();
         if (_storageError is not null)
             MessageBox.Show(this, _storageError, "Сохранённые данные", MessageBoxButton.OK, MessageBoxImage.Warning);
         _allowClose = true;
-        Close();
+        // SQLite async methods can complete synchronously. Do not reenter Close while
+        // WPF is still dispatching the first Closing event.
+        _ = Dispatcher.BeginInvoke(new Action(Close));
     }
 
     private async Task PersistAllStateAsync()

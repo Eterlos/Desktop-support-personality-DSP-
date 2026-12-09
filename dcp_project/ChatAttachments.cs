@@ -23,7 +23,7 @@ public sealed record ChatAttachment(string Name, string? Text, string? Image)
     public static string VisibleText(Dsp.Chatbot.ChatMessage message)
     {
         if (message.DisplayText is not null) return message.DisplayText;
-        const string marker = "\n\n--- ВЛОЖЕННЫЕ ФАЙЛЫ (снимок содержимого) ---\n";
+        const string marker = Dsp.Chatbot.ChatRequest.AttachmentMarker;
         var index = message.Content.IndexOf(marker, StringComparison.Ordinal);
         return index < 0 ? message.Content : message.Content[..index] + "\n\n📎 Прикреплённые файлы";
     }
@@ -74,6 +74,17 @@ public sealed record ChatAttachment(string Name, string? Text, string? Image)
             var jpeg = content.Length >= 3 && content[0] == 255 && content[1] == 216 && content[2] == 255;
             if ((!png && !jpeg) || (extension == ".png" && !png) || (extension != ".png" && !jpeg))
                 throw new InvalidOperationException("Содержимое файла не соответствует PNG/JPEG.");
+            try
+            {
+                using var imageStream = new MemoryStream(content);
+                var decoder = System.Windows.Media.Imaging.BitmapDecoder.Create(imageStream,
+                    System.Windows.Media.Imaging.BitmapCreateOptions.DelayCreation,
+                    System.Windows.Media.Imaging.BitmapCacheOption.None);
+                if (decoder.Frames.Count == 0 || (long)decoder.Frames[0].PixelWidth * decoder.Frames[0].PixelHeight > 16000000)
+                    throw new InvalidOperationException("Изображение слишком большое: максимум 16 миллионов пикселей.");
+            }
+            catch (Exception error) when (error is System.IO.IOException or NotSupportedException or System.Runtime.InteropServices.COMException)
+            { throw new InvalidOperationException("Не удалось прочитать изображение PNG/JPEG.", error); }
             return new(name, null, $"data:image/{(png ? "png" : "jpeg")};base64,{Convert.ToBase64String(content)}");
         }
         string text;

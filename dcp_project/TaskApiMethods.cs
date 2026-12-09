@@ -43,10 +43,13 @@ public sealed class TaskCreateApiMethod : IApiMethod
 
     public async Task<object?> ExecuteAsync(JsonElement arguments, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        CommandArguments.Validate(arguments, ArgumentsSchema);
         if (!arguments.TryGetProperty("title", out var titleEl) || titleEl.ValueKind != JsonValueKind.String)
             throw new ChatBackendException("Поле title (строка) обязательно для task.create.");
 
-        var title = titleEl.GetString()!;
+        var title = titleEl.GetString()!.Trim();
+        if (title.Length == 0) throw new ChatBackendException("Название задачи не может быть пустым.");
         var description = arguments.TryGetProperty("description", out var descEl) && descEl.ValueKind == JsonValueKind.String
             ? descEl.GetString()
             : null;
@@ -57,12 +60,14 @@ public sealed class TaskCreateApiMethod : IApiMethod
             if (DateTimeOffset.TryParse(dlEl.GetString(), CultureInfo.InvariantCulture,
                     DateTimeStyles.None, out var parsed))
                 deadline = parsed.UtcDateTime;
+            else throw new ChatBackendException("Некорректная дата deadline. Используйте ISO 8601 с часовым поясом.");
         }
 
         int priority = 1;
         if (arguments.TryGetProperty("priority", out var prEl) && prEl.ValueKind == JsonValueKind.Number)
         {
-            priority = Math.Clamp(prEl.GetInt32(), 1, 5);
+            if (!prEl.TryGetInt32(out priority) || priority is < 1 or > 5)
+                throw new ChatBackendException("Приоритет должен быть целым числом от 1 до 5.");
         }
 
         var task = new UserTask
@@ -76,6 +81,7 @@ public sealed class TaskCreateApiMethod : IApiMethod
             UpdatedAtUTC = DateTime.UtcNow
         };
 
+        cancellationToken.ThrowIfCancellationRequested();
         var id = await _db.AddTaskAsync(task);
         return new { id, title, status = "Pending" };
     }
@@ -111,10 +117,14 @@ public sealed class TaskDeleteApiMethod : IApiMethod
 
     public async Task<object?> ExecuteAsync(JsonElement arguments, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        CommandArguments.Validate(arguments, ArgumentsSchema);
         if (!arguments.TryGetProperty("id", out var idEl) || idEl.ValueKind != JsonValueKind.Number)
             throw new ChatBackendException("Поле id (целое число) обязательно для task.delete.");
 
-        var id = idEl.GetInt32();
+        if (!idEl.TryGetInt32(out var id) || id <= 0)
+            throw new ChatBackendException("id должен быть положительным целым числом Int32.");
+        cancellationToken.ThrowIfCancellationRequested();
         var deleted = await _db.DeleteTaskAsync(id);
         return new { id, deleted };
     }
@@ -159,6 +169,8 @@ public sealed class TaskListApiMethod : IApiMethod
 
     public async Task<object?> ExecuteAsync(JsonElement arguments, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        CommandArguments.Validate(arguments, ArgumentsSchema);
         var nowUtc = DateTime.UtcNow;
         var todayStart = new DateTime(nowUtc.Year, nowUtc.Month, nowUtc.Day, 0, 0, 0, DateTimeKind.Utc);
         var todayEnd = todayStart.AddDays(1).AddTicks(-1);
@@ -169,15 +181,19 @@ public sealed class TaskListApiMethod : IApiMethod
         if (arguments.TryGetProperty("from", out var fromEl) && fromEl.ValueKind == JsonValueKind.String)
         {
             if (DateTime.TryParse(fromEl.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
-                fromDate = parsed;
+                fromDate = parsed.ToUniversalTime();
+            else throw new ChatBackendException("Некорректное начало диапазона from.");
         }
 
         if (arguments.TryGetProperty("to", out var toEl) && toEl.ValueKind == JsonValueKind.String)
         {
             if (DateTime.TryParse(toEl.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
-                toDate = parsed;
+                toDate = parsed.ToUniversalTime();
+            else throw new ChatBackendException("Некорректный конец диапазона to.");
         }
 
+        if (fromDate > toDate) throw new ChatBackendException("Начало диапазона не может быть позже конца.");
+        cancellationToken.ThrowIfCancellationRequested();
         var allTasks = await _db.GetTasksAsync();
 
         var todayTimed = new List<object>();

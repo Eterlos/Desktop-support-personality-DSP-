@@ -17,6 +17,7 @@ public sealed class ApiMethodDispatcher
 
     /// <summary>Raised after a registered API method completes successfully.</summary>
     public event EventHandler<ApiMethodExecutedEventArgs>? MethodExecuted;
+    public event Action<Exception>? NotificationFailed;
 
     /// <summary>Чтение словаря зарегистрированных методов.</summary>
     public IReadOnlyDictionary<string, IApiMethod> Methods
@@ -72,6 +73,7 @@ public sealed class ApiMethodDispatcher
     public Task<object?> ExecuteAsync(string name, JsonElement arguments,
         CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("Имя команды не может быть пустым.", nameof(name));
         if (arguments.ValueKind != JsonValueKind.Object)
@@ -90,8 +92,20 @@ public sealed class ApiMethodDispatcher
     private async Task<object?> ExecuteAndNotifyAsync(IApiMethod method, string name, JsonElement arguments,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        CommandArguments.Validate(arguments, method.ArgumentsSchema);
         var result = await method.ExecuteAsync(arguments, cancellationToken);
-        MethodExecuted?.Invoke(this, new ApiMethodExecutedEventArgs(name, arguments, result));
+        // The operation has completed. UI failures and late cancellation must not report it as failed.
+        var notification = new ApiMethodExecutedEventArgs(name, arguments.Clone(), result);
+        foreach (var subscriber in MethodExecuted?.GetInvocationList() ?? [])
+        {
+            try { ((EventHandler<ApiMethodExecutedEventArgs>)subscriber)(this, notification); }
+            catch (Exception error)
+            {
+                foreach (var observer in NotificationFailed?.GetInvocationList() ?? [])
+                    try { ((Action<Exception>)observer)(error); } catch { /* Notification errors do not roll back an operation. */ }
+            }
+        }
         return result;
     }
 }

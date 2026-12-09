@@ -9,6 +9,7 @@ public sealed class ChatTitleGenerator(IChatBackend backend)
 {
     public async Task<string?> GenerateAsync(string model, IReadOnlyList<ChatMessage> history, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var turns = history.Where(message => message.Content != ChatSession.GreetingRequest).ToArray();
         if (!turns.Any(message => message.Role == "user")) return null;
         var excerpt = string.Join("\n", turns.Take(6).Concat(turns.Length > 6 ? turns.Skip(Math.Max(6, turns.Length - 6)) : [])
@@ -29,5 +30,10 @@ public sealed class ChatTitleGenerator(IChatBackend backend)
         return Shorten(title, 60);
     }
 
-    private static string Shorten(string text, int length) => text.Length <= length ? text : text[..length].TrimEnd();
+    private static string Shorten(string text, int length)
+    {
+        if (text.Length <= length) return text;
+        if (char.IsHighSurrogate(text[length - 1])) length--;
+        return text[..length].TrimEnd();
+    }
 }

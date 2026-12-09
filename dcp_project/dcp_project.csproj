@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="dcp_project.Tests" />
     <Resource Include="assets\**\*.png" />
     <ProjectReference Include="..\Chatbot\Backend\Chatbot.Backend.csproj" />
   </ItemGroup>

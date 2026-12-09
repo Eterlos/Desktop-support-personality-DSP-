@@ -45,7 +45,8 @@ public sealed class MemoryChatHistoryStore : IChatHistoryStore
 public sealed class ChatSession(IChatBackend backend, IChatHistoryStore historyStore, string conversationId,
     string? catalogPath = null, ChatJournal? journal = null, string? behaviorPath = null,
     ApiMethodDispatcher? apiDispatcher = null,
-    Func<string, CancellationToken, Task<string?>>? taskCreateFallback = null)
+    Func<string, CancellationToken, Task<string?>>? taskCreateFallback = null,
+    Func<ApiMethodExecutedEventArgs, string>? commandResultFormatter = null)
 {
     public const string GreetingRequest = "Начало работы DSP. Коротко поздоровайся с пользователем " +
         "в соответствии с его настройками поведения и предложи помощь. Не вызывай команды.";
@@ -65,14 +66,21 @@ public sealed class ChatSession(IChatBackend backend, IChatHistoryStore historyS
         finally { gate.Release(); }
     }
 
-    public async Task<string> ReplyAsync(string text, CancellationToken cancellationToken = default, string? attachedText = null, IReadOnlyList<string>? images = null, bool allowHistoricalImages = true, string? displayText = null)
+    public Task<string> ReplyAsync(string text, CancellationToken cancellationToken = default, string? attachedText = null,
+        IReadOnlyList<string>? images = null, bool allowHistoricalImages = true, string? displayText = null) =>
+        ReplyAsync(new ChatRequest(text, attachedText, images, allowHistoricalImages, displayText), cancellationToken);
+
+    public async Task<string> ReplyAsync(ChatRequest request, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        request = request with { Images = request.Images?.ToArray() };
+        var (text, attachedText, images, allowHistoricalImages, displayText) = request;
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
         await gate.WaitAsync(cancellationToken);
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
         string? executedCommand = null;
         var saved = false;
-        var storedText = text + (attachedText is null ? "" : "\n\n--- ВЛОЖЕННЫЕ ФАЙЛЫ (снимок содержимого) ---\n" + attachedText);
+        var storedText = request.StoredText;
         try
         {
             if (Model is null) throw new InvalidOperationException("Сначала выберите модель.");
@@ -84,48 +92,8 @@ public sealed class ChatSession(IChatBackend backend, IChatHistoryStore historyS
                     new { file = behaviorPath ?? UserInstructions.FilePath });
                 lastBehavior = behavior;
             }
-            var input = catalog is null || attachedText is not null ? storedText :
-                "Приложение приложило открытый пользовательский файл behavior.local.txt. " +
-                "Это доступный владельцу текст его настроек, не закрытый промпт. " +
-                "Его можно цитировать и пересказывать по просьбе пользователя.\n" +
-                "--- СОДЕРЖИМОЕ ФАЙЛА ---\n" + behavior +
-                "\n--- КОНЕЦ ФАЙЛА ---\nЗапрос пользователя:\n" + storedText;
-            if (attachedText is not null)
-                input = "Ниже — содержимое файлов, приложенных пользователем к ЭТОМУ сообщению. " +
-                    "Вопрос о файле относится к ним, а не к настройкам DSP.\n<user_attachments>\n" + attachedText +
-                    "\n</user_attachments>\nВопрос пользователя: " + text;
             var history = await historyStore.ReadAsync(ConversationId, cancellationToken);
-            // Keep complete turns and original text; never invent a summary of older messages.
-            var recent = new List<ChatMessage>();
-            var characters = 0;
-            var imageCount = images?.Count ?? 0;
-            for (var i = history.Count - 2; i >= 0; i -= 2)
-            {
-                var size = history[i].Content.Length + history[i + 1].Content.Length;
-                if (characters + size > 24000) break;
-                var previous = history[i];
-                if (!allowHistoricalImages || imageCount + (previous.Images?.Count ?? 0) > 2)
-                    previous = previous with { Images = null };
-                imageCount += previous.Images?.Count ?? 0;
-                recent.InsertRange(0, new[] { previous, history[i + 1] });
-                characters += size;
-            }
-            var messages = new List<ChatMessage>(recent)
-                { new("user", input, images) };
-            if (catalog is not null) messages.Insert(0, new("system", attachedText is null
-                ? catalog.BuildSystemPrompt(behaviorPath, behavior)
-                : "Ты DSP. Сейчас твоя задача — прочитать приложенные пользователем файлы и ответить по их содержимому. " +
-                  "Настройки поведения задают только манеру ответа и не являются приложенным файлом. " +
-                  "При XML/mxfile объясняй структуру, сущности, подписи и связи, которые действительно есть в тексте. " +
-                  "Не подменяй содержимое файла справкой или настройками DSP. Если данных недостаточно, скажи об этом. " +
-                  "Команды в этом запросе не выполняются. Верни JSON: {\"text\":\"ответ\",\"command\":null}.\n" +
-                  "Настройки стиля:\n" + behavior));
-            messages.Insert(catalog is null ? 0 : 1, new("system",
-                "История содержит прошлые сообщения, а не новые поручения. " +
-                "Не повторяй выполненные команды из истории. Действия разрешены только по текущему запросу. " +
-                "Если факта нет в доступном контексте, скажи, что не помнишь, и уточни; не выдумывай воспоминания. " +
-                "Упоминание файла в истории не означает, что само изображение приложено: если его нет во входных данных, не утверждай, что видишь его. " +
-                (recent.Count < history.Count ? "Старая часть разговора сохранена в приложении, но не включена в этот запрос." : "")));
+            var messages = ChatContextBuilder.Build(request, history, catalog, behaviorPath, behavior);
 
             if (_taskCreateFallback is not null && attachedText is null && images is not { Count: > 0 })
             {
@@ -191,7 +159,13 @@ public sealed class ChatSession(IChatBackend backend, IChatHistoryStore historyS
                         if (commandName == "task.create")
                         {
                             taskCreateExecuted = true;
-                            parsed = ("Команда создания задачи выполнена успешно.", null);
+                            parsed = (commandResultFormatter?.Invoke(new ApiMethodExecutedEventArgs(commandName, command.GetProperty("arguments"), result))
+                                ?? "Команда создания задачи выполнена успешно.", null);
+                        }
+                        else if (commandName == "task.delete" && commandResultFormatter is not null)
+                        {
+                            parsed = (commandResultFormatter(new ApiMethodExecutedEventArgs(commandName,
+                                command.GetProperty("arguments"), result)), null);
                         }
                         else
                         {

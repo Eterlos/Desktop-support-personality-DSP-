@@ -99,7 +99,7 @@ internal static class MarkdownChatRenderer
             case LiteralInline literal:
                 return new Run(literal.Content.ToString());
             case CodeInline code:
-                return new Run(code.Content) { FontFamily = new FontFamily("Consolas"), Background = Brushes.WhiteSmoke };
+                return new Run(code.Content) { FontFamily = new FontFamily("Consolas"), Background = Brush("#17191E"), Foreground = Brush("#E5E6EA") };
             case LineBreakInline:
                 return new LineBreak();
             case EmphasisInline emphasis:

@@ -5,8 +5,11 @@ using Whisper.net;
 
 namespace dcp_project.Speech;
 
-public sealed class SpeechRecognitionService
+public sealed class SpeechRecognitionService : ISpeechRecognitionService
 {
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private WhisperFactory? _factory;
+    private bool _disposed;
     public SpeechRecognitionService(string? modelPath = null) => ModelPath = modelPath ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "DesktopSupportPersonality", "Speech", "ggml-base.bin");
@@ -15,6 +18,7 @@ public sealed class SpeechRecognitionService
 
     public async Task InstallAsync(IProgress<string> progress, CancellationToken ct)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (IsInstalled) return;
         ct.ThrowIfCancellationRequested();
         Directory.CreateDirectory(Path.GetDirectoryName(ModelPath)!);
@@ -56,19 +60,39 @@ public sealed class SpeechRecognitionService
 
     public Task<string> RecognizeAsync(string wavPath, CancellationToken ct) => Task.Run(async () =>
     {
-        ct.ThrowIfCancellationRequested();
-        if (!IsInstalled) throw new FileNotFoundException("Сначала установите модель речи.", ModelPath);
-        // Managed file I/O also supports Cyrillic Windows user/profile paths.
-        var model = await File.ReadAllBytesAsync(ModelPath, ct);
-        using var factory = WhisperFactory.FromBuffer(model);
-        using var processor = factory.CreateBuilder().WithLanguage("ru").Build();
-        await using var audio = File.OpenRead(wavPath);
-        var text = new StringBuilder();
-        await foreach (var segment in processor.ProcessAsync(audio, ct))
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await _gate.WaitAsync(ct);
+        try
         {
-            if (text.Length > 0) text.Append(' ');
-            text.Append(segment.Text.Trim());
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            ct.ThrowIfCancellationRequested();
+            if (!IsInstalled) throw new FileNotFoundException("Сначала установите модель речи.", ModelPath);
+            // Managed file I/O also supports Cyrillic Windows user/profile paths.
+            if (_factory is null)
+            {
+                var model = await File.ReadAllBytesAsync(ModelPath, ct);
+                ct.ThrowIfCancellationRequested();
+                _factory = WhisperFactory.FromBuffer(model);
+            }
+            using var processor = _factory.CreateBuilder().WithLanguage("ru").Build();
+            await using var audio = File.OpenRead(wavPath);
+            var text = new StringBuilder();
+            await foreach (var segment in processor.ProcessAsync(audio, ct))
+            {
+                if (text.Length > 0) text.Append(' ');
+                text.Append(segment.Text.Trim());
+            }
+            return text.ToString().Trim();
         }
-        return text.ToString().Trim();
+        finally { _gate.Release(); }
     }, ct);
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        await _gate.WaitAsync();
+        try { _factory?.Dispose(); _factory = null; }
+        finally { _gate.Release(); }
+    }
 }

@@ -4,12 +4,13 @@ using NAudio.Wave;
 namespace dcp_project.Speech;
 
 /// <summary>One recording, default Windows input, PCM 16 kHz/16 bit/mono.</summary>
-public sealed class MicrophoneRecorder : IAsyncDisposable
+public sealed class MicrophoneRecorder : IAudioRecorder
 {
     private readonly IWaveIn input;
     private readonly WaveFileWriter writer;
     private readonly TaskCompletionSource stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private bool stopRequested;
+    private int stopRequested;
+    private int disposed;
     private Exception? recordingError;
     public string FilePath { get; }
     public Task Completion => stopped.Task;
@@ -21,7 +22,8 @@ public sealed class MicrophoneRecorder : IAsyncDisposable
         FilePath = Path.Combine(Path.GetTempPath(), $"dsp-speech-{Guid.NewGuid():N}.wav");
         input = device ?? new WaveInEvent { DeviceNumber = deviceNumber };
         input.WaveFormat = new WaveFormat(16000, 16, 1);
-        writer = new WaveFileWriter(FilePath, input.WaveFormat);
+        try { writer = new WaveFileWriter(FilePath, input.WaveFormat); }
+        catch { input.Dispose(); throw; }
         input.DataAvailable += (_, e) =>
         {
             try { writer.Write(e.Buffer, 0, e.BytesRecorded); }
@@ -42,17 +44,28 @@ public sealed class MicrophoneRecorder : IAsyncDisposable
     public void Start()
     {
         try { input.StartRecording(); }
-        catch { writer.Dispose(); input.Dispose(); TryDelete(); throw; }
+        catch
+        {
+            Interlocked.Exchange(ref stopRequested, 1);
+            Interlocked.Exchange(ref disposed, 1);
+            stopped.TrySetResult();
+            writer.Dispose(); input.Dispose(); TryDelete(); throw;
+        }
     }
 
     public async Task StopAsync()
     {
-        if (!stopRequested) { stopRequested = true; input.StopRecording(); }
+        if (Interlocked.Exchange(ref stopRequested, 1) == 0)
+        {
+            try { input.StopRecording(); }
+            catch (Exception error) { stopped.TrySetException(error); }
+        }
         await stopped.Task;
     }
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
         try { await StopAsync(); }
         finally { input.Dispose(); writer.Dispose(); TryDelete(); }
     }

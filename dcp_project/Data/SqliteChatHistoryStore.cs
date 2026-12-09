@@ -7,7 +7,7 @@ namespace dcp_project.Data;
 public sealed record SavedConversation(string Id, string Title);
 
 /// <summary>Stores original messages only. Reading history never invokes command handlers.</summary>
-public sealed class SqliteChatHistoryStore : IChatHistoryStore
+public sealed class SqliteChatHistoryStore : IConversationStore
 {
     private readonly string connectionString;
 
