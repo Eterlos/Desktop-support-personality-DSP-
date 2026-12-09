@@ -24,5 +24,20 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
   </ItemGroup>
-	
+
+  <!-- Check before WPF compiles its temporary project as well as the final assembly. -->
+  <Target Name="CheckSpeechPackageReferences"
+          BeforeTargets="MarkupCompilePass1;CoreCompile"
+          DependsOnTargets="ResolveReferences"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <_MissingSpeechPackage Include="NAudio"
+          Condition="'@(ReferencePath->WithMetadataValue('Filename', 'NAudio.Core'))' == '' Or '@(ReferencePath->WithMetadataValue('Filename', 'NAudio.WinMM'))' == ''" />
+      <_MissingSpeechPackage Include="Whisper.net"
+          Condition="'@(ReferencePath->WithMetadataValue('Filename', 'Whisper.net'))' == ''" />
+    </ItemGroup>
+    <Error Code="DSP1001" Condition="'@(_MissingSpeechPackage)' != ''"
+           Text="Не восстановлены NuGet-зависимости голосового ввода: @(_MissingSpeechPackage, ', '). Запустите dcp_project\Build.cmd или dotnet restore dcp_project/dcp_project.csproj --force из корня репозитория, затем пересоберите проект. DLL вручную добавлять не нужно." />
+  </Target>
+
 </Project>
