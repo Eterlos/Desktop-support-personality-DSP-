@@ -10,6 +10,7 @@ public partial class App : Application
 {
     private DataBoxProvider? _dataBox;
     private ChatController? _chat;
+    private ReminderService? _reminders;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -20,13 +21,21 @@ public partial class App : Application
             _dataBox = await DataBoxProvider.CreateAsync(database);
             var dispatcher = new ApiMethodDispatcher();
             ApiMethodRegistration.RegisterAll(dispatcher, database);
+            var userContext = new UserContextStore(database);
             _chat = new ChatController(new LocalChatBackend(LocalOllama.BaseUrl, jsonResponses: true),
-                new SqliteChatHistoryStore(), dispatcher, new ChatJournal(Guid.NewGuid().ToString()));
-            var chatWindow = new ChatWindow(_chat, new VoiceInputService(new SpeechRecognitionService()));
-            var window = new MainWindow(database, chatWindow);
+                new SqliteChatHistoryStore(), dispatcher, new ChatJournal(Guid.NewGuid().ToString()), profileSource: userContext);
+            var chatWindow = new ChatWindow(_chat, new VoiceInputService(new SpeechRecognitionService()), userContext);
+            _reminders = new ReminderService(database);
+            var window = new MainWindow(database, chatWindow, _reminders);
             MainWindow = window;
             ShutdownMode = ShutdownMode.OnMainWindowClose;
             window.Show();
+            _reminders.Due += notices => _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (!_reminders.IsStopping && window.IsLoaded)
+                    new ReminderWindow(notices) { Owner = window }.Show();
+            });
+            _reminders.Start();
         }
         catch (Exception error)
         {
@@ -40,6 +49,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         _dataBox?.Dispose();
+        _reminders?.Dispose();
         // ChatWindow owns asynchronous request cleanup; startup failures still dispose the controller.
         if (MainWindow is null) _chat?.Dispose();
         base.OnExit(e);

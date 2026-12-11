@@ -7,7 +7,7 @@ public static class ChatContextBuilder
     public const int MaxImages = 2;
 
     public static List<ChatMessage> Build(ChatRequest request, IReadOnlyList<ChatMessage> history,
-        CommandCatalog? catalog, string? behaviorPath, string? behavior)
+        CommandCatalog? catalog, string? behaviorPath, string? behavior, ChatProfile? profile = null)
     {
         var (text, attachedText, images, allowHistoricalImages, displayText) = request;
         var storedText = request.StoredText;
@@ -46,6 +46,12 @@ public static class ChatContextBuilder
               "Не подменяй содержимое файла справкой или настройками DSP. Если данных недостаточно, скажи об этом. " +
               "Команды в этом запросе не выполняются. Верни JSON: {\"text\":\"ответ\",\"command\":null}.\n" +
               "Настройки стиля:\n" + behavior));
+        if (profile is not null)
+        {
+            var profileContext = profile.BuildSystemContext();
+            if (catalog is not null) messages[0] = messages[0] with { Content = messages[0].Content + profileContext };
+            else messages.Insert(0, new("system", profileContext));
+        }
         messages.Insert(catalog is null ? 0 : 1, new("system",
             "История содержит прошлые сообщения, а не новые поручения. " +
             "Не повторяй выполненные команды из истории. Действия разрешены только по текущему запросу. " +

@@ -4,60 +4,12 @@
         Title="Календарь DSP" Width="820" Height="760" MinWidth="600" MinHeight="560"
         WindowStartupLocation="CenterOwner" Topmost="True"
         Background="#1E1E1E" Foreground="#E0E0E0" FontFamily="Segoe UI"
-        ResizeMode="CanResize" ShowInTaskbar="False">
+        ResizeMode="CanResize" ShowInTaskbar="False" UseLayoutRounding="True" SnapsToDevicePixels="True">
     <Window.Resources>
-        <Style TargetType="Button">
-            <Setter Property="Foreground" Value="#E0E0E0"/>
-            <Setter Property="Background" Value="#2D2D30"/>
-            <Setter Property="BorderBrush" Value="#3F3F46"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="FontFamily" Value="Segoe UI Semibold"/>
-            <Setter Property="Padding" Value="12,7"/>
-            <Setter Property="Cursor" Value="Hand"/>
-        </Style>
-        <Style TargetType="TextBox">
-            <Setter Property="Foreground" Value="#E8E9ED"/>
-            <Setter Property="Background" Value="#202126"/>
-            <Setter Property="BorderBrush" Value="#454852"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="8,6"/>
-        </Style>
-        <Style TargetType="DatePicker">
-            <Setter Property="Foreground" Value="#E0E0E0"/>
-            <Setter Property="Background" Value="#25262B"/>
-            <Setter Property="BorderBrush" Value="#454852"/>
-            <Setter Property="Padding" Value="6,4"/>
-        </Style>
-        <Style TargetType="ComboBox">
-            <Setter Property="Foreground" Value="#E0E0E0"/>
-            <Setter Property="Background" Value="#25262B"/>
-            <Setter Property="BorderBrush" Value="#454852"/>
-            <Setter Property="Padding" Value="7,5"/>
-        </Style>
-        <Style TargetType="TabItem">
-            <Setter Property="Foreground" Value="#C9CBD1"/>
-            <Setter Property="Padding" Value="14,8"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="TabItem">
-                        <Border x:Name="TabBorder" Background="#292B31" BorderBrush="#41434B"
-                                BorderThickness="1" CornerRadius="7,7,0,0" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="TabBorder" Property="Background" Value="#075F91"/>
-                                <Setter TargetName="TabBorder" Property="BorderBrush" Value="#1687D0"/>
-                                <Setter Property="Foreground" Value="White"/>
-                            </Trigger>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="TabBorder" Property="BorderBrush" Value="#1687D0"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Styles/DarkFormControls.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
         <DataTemplate x:Key="TaskTemplate">
             <Border Background="#202126" BorderBrush="#383A42" BorderThickness="1"
                     CornerRadius="7" Padding="9" Margin="0,0,0,6">
@@ -72,7 +24,7 @@
                         <TextBlock Text="{Binding Description}" Foreground="#A8ABB4"
                                    TextWrapping="Wrap" Margin="0,3,0,0"/>
                         <TextBlock Text="{Binding DeadlineLabel}" Foreground="#8C909A"
-                                   FontSize="11" Margin="0,5,0,0"/>
+                                   FontSize="11" Margin="0,5,0,0" TextWrapping="Wrap"/>
                     </StackPanel>
                     <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Top">
                         <Border Background="#30323A" CornerRadius="5" Padding="6,3">
@@ -88,15 +40,22 @@
         <DataTemplate x:Key="DayCellTemplate">
             <Button Tag="{Binding}" Click="CalendarDay_Click" Padding="2" Margin="1"
                     Background="{Binding CellBackground}" BorderBrush="{Binding CellBorder}"
-                    ToolTip="{Binding ToolTip}" MinWidth="0" MinHeight="0">
+                    ToolTip="{Binding ToolTip}" MinWidth="0" MinHeight="42"
+                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
                 <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
                     <TextBlock Text="{Binding DayNumber}" HorizontalAlignment="Left" VerticalAlignment="Top"
                                FontSize="11" Foreground="{Binding DayForeground}"/>
-                    <TextBlock Text="{Binding TaskCountLabel}" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                    <TextBlock Grid.Row="2" Text="{Binding TaskCountLabel}" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                                FontSize="10" Foreground="#E3E4E8"/>
                 </Grid>
             </Button>
         </DataTemplate>
+        </ResourceDictionary>
     </Window.Resources>
 
     <Border Margin="8" Background="#24252A" BorderBrush="#41434B"
@@ -109,7 +68,7 @@
 
             <StackPanel Grid.Row="0" Margin="0,0,0,13">
                 <TextBlock Text="КАЛЕНДАРЬ" FontSize="20" FontWeight="SemiBold"/>
-                <TextBlock Text="Задачи из базы DSP · синхронизация с запросами бота"
+                <TextBlock Text="Задачи и события DSP · синхронизация с запросами бота"
                            Foreground="#A0A0A0" FontSize="12" Margin="0,3,0,0"/>
             </StackPanel>
 
@@ -197,6 +156,7 @@
                 </TabItem>
 
                 <TabItem Header="Месяц">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <Grid Margin="12">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
@@ -204,7 +164,7 @@
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <DockPanel Grid.Row="0" Margin="0,0,0,8">
                             <Button Content="‹" Width="38" Padding="4" Click="PreviousMonth_Click"/>
@@ -216,9 +176,10 @@
                             <TextBlock Text="● Сегодня" Foreground="#75C5F2" Margin="5,0,12,0" FontSize="11"/>
                             <TextBlock Text="● Просрочено" Foreground="#F08B8B" Margin="5,0,12,0" FontSize="11"/>
                             <TextBlock Text="● Ближайшие" Foreground="#A6D28C" Margin="5,0,12,0" FontSize="11"/>
-                            <TextBlock Text="Без дедлайна — в списке справа" Foreground="#B8A0EC" Margin="5,0,0,0" FontSize="11"/>
+                            <TextBlock Text="● События" Foreground="#B8A0EC" Margin="5,0,12,0" FontSize="11"/>
+                            <TextBlock Text="Без дедлайна — справа" Foreground="#A0A3AC" Margin="5,0,0,0" FontSize="11"/>
                         </WrapPanel>
-                        <UniformGrid Grid.Row="2" Columns="7" Width="560" HorizontalAlignment="Center" Margin="0,0,0,3">
+                        <UniformGrid Grid.Row="2" Columns="7" MaxWidth="560" Margin="0,0,0,3">
                             <TextBlock Text="ПН" TextAlignment="Center" Foreground="#A0A3AC"/>
                             <TextBlock Text="ВТ" TextAlignment="Center" Foreground="#A0A3AC"/>
                             <TextBlock Text="СР" TextAlignment="Center" Foreground="#A0A3AC"/>
@@ -227,8 +188,8 @@
                             <TextBlock Text="СБ" TextAlignment="Center" Foreground="#A0A3AC"/>
                             <TextBlock Text="ВС" TextAlignment="Center" Foreground="#A0A3AC"/>
                         </UniformGrid>
-                        <ItemsControl x:Name="CalendarDays" Grid.Row="3" Width="560" Height="294"
-                                      HorizontalAlignment="Center" ItemTemplate="{StaticResource DayCellTemplate}">
+                        <ItemsControl x:Name="CalendarDays" Grid.Row="3" MaxWidth="560" Height="294"
+                                      ItemTemplate="{StaticResource DayCellTemplate}">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate>
                                     <UniformGrid Rows="6" Columns="7"/>
@@ -236,8 +197,8 @@
                             </ItemsControl.ItemsPanel>
                         </ItemsControl>
                         <TextBlock x:Name="SelectedDateTitle" Grid.Row="4" Text="Выберите день"
-                                   Foreground="#E5E6EA" FontWeight="SemiBold" Margin="2,9,0,8"/>
-                        <Grid Grid.Row="5">
+                                   Foreground="#E5E6EA" FontWeight="SemiBold" Margin="2,9,0,8" TextWrapping="Wrap"/>
+                        <Grid Grid.Row="5" MinHeight="160" MaxHeight="320">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="3*"/>
                                 <ColumnDefinition Width="2*"/>
@@ -245,29 +206,36 @@
                             <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" Margin="0,0,8,0">
                                 <StackPanel>
                                     <ItemsControl x:Name="SelectedDateTasks" ItemTemplate="{StaticResource TaskTemplate}"/>
-                                    <TextBlock x:Name="SelectedDateEmpty" Text="На этот день задач нет."
+                                    <TextBlock x:Name="SelectedDateEmpty" Text="На этот день задач и событий нет."
                                                Foreground="#777B84" FontSize="12"/>
                                 </StackPanel>
                             </ScrollViewer>
                             <Border Grid.Column="1" Background="#2A2B31" BorderBrush="#3D4048"
                                     BorderThickness="1" CornerRadius="8" Padding="9">
-                                <StackPanel>
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
                                     <TextBlock Text="БЕЗ ДЕДЛАЙНА" Foreground="#B8A0EC"
                                                FontSize="10" FontWeight="Bold" Margin="0,0,0,7"/>
-                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                                        <StackPanel>
                                         <ItemsControl x:Name="MonthUntimedTasks" ItemTemplate="{StaticResource TaskTemplate}"/>
-                                    </ScrollViewer>
-                                    <TextBlock x:Name="MonthUntimedEmpty" Text="Нет задач без дедлайна."
+                                        <TextBlock x:Name="MonthUntimedEmpty" Text="Нет задач без дедлайна." TextWrapping="Wrap"
                                                Foreground="#777B84" FontSize="11"/>
-                                </StackPanel>
+                                        </StackPanel>
+                                    </ScrollViewer>
+                                </Grid>
                             </Border>
                         </Grid>
                     </Grid>
+                    </ScrollViewer>
                 </TabItem>
 
                 <TabItem Header="Добавить задачу">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <StackPanel Margin="18" MaxWidth="540" HorizontalAlignment="Left">
+                        <StackPanel Margin="18" MaxWidth="540" HorizontalAlignment="Stretch">
                             <TextBlock Text="Новая задача" FontSize="17" FontWeight="SemiBold" Margin="0,0,0,14"/>
                             <TextBlock Text="Название" Foreground="#A0A3AC" Margin="0,0,0,5"/>
                             <TextBox x:Name="ManualTitle" MinHeight="36" Margin="0,0,0,12"
@@ -276,13 +244,14 @@
                             <TextBox x:Name="ManualDescription" MinHeight="72" Margin="0,0,0,12"
                                      AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
                                      AutomationProperties.Name="Описание задачи"/>
-                            <TextBlock Text="Дедлайн" Foreground="#A0A3AC" Margin="0,0,0,5"/>
-                            <Grid Margin="0,0,0,12">
+                            <CheckBox x:Name="ManualHasDeadline" Content="Указать дедлайн" IsChecked="True"
+                                      Foreground="#E0E0E0" Margin="0,0,0,7" Checked="ManualOptions_Changed" Unchecked="ManualOptions_Changed"/>
+                            <Grid x:Name="ManualDeadlineFields" Margin="0,0,0,12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="100"/>
                                 </Grid.ColumnDefinitions>
-                                <DatePicker x:Name="ManualDeadlinePicker"/>
+                                <DatePicker x:Name="ManualDeadlinePicker" DateValidationError="DatePicker_DateValidationError"/>
                                 <TextBox x:Name="ManualDeadlineTime" Grid.Column="1" Text="23:59"
                                          Margin="8,0,0,0" ToolTip="Время в формате ЧЧ:ММ"/>
                             </Grid>
@@ -294,9 +263,65 @@
                                 <ComboBoxItem Content="4" Tag="4"/>
                                 <ComboBoxItem Content="5 · Низкий" Tag="5"/>
                             </ComboBox>
+                            <CheckBox x:Name="ManualReminderEnabled" Content="Напоминание" Foreground="#E0E0E0"
+                                      Margin="0,0,0,8" Checked="ManualOptions_Changed" Unchecked="ManualOptions_Changed"/>
+                            <StackPanel x:Name="ManualReminderFields" Visibility="Collapsed" Margin="0,0,0,12">
+                                <StackPanel x:Name="ManualReminderLeadPanel" Orientation="Horizontal">
+                                    <TextBlock Text="За" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBox x:Name="ManualReminderMinutes" Text="15" Width="80"/>
+                                    <TextBlock Text="минут до дедлайна" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                </StackPanel>
+                                <StackPanel x:Name="ManualReminderAbsolutePanel" Visibility="Collapsed">
+                                    <TextBlock Text="Когда напомнить (задача без дедлайна)" Margin="0,0,0,5"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/></Grid.ColumnDefinitions>
+                                        <DatePicker x:Name="ManualReminderDate" DateValidationError="DatePicker_DateValidationError"/>
+                                        <TextBox x:Name="ManualReminderTime" Grid.Column="1" Text="12:00" Margin="8,0,0,0"/>
+                                    </Grid>
+                                </StackPanel>
+                                <TextBlock Text="Напоминания показываются, пока DSP запущен." Foreground="#A0A3AC"
+                                           TextWrapping="Wrap" FontSize="11" Margin="0,6,0,0"/>
+                            </StackPanel>
                             <TextBlock x:Name="ManualStatusText" Foreground="#A0A3AC" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                            <Button Content="Сохранить задачу" Click="AddManualTask_Click"
+                            <Button x:Name="SaveTaskButton" Content="Сохранить задачу" Click="AddManualTask_Click"
                                     HorizontalAlignment="Left" MinWidth="150" Background="#087FC1" BorderBrush="#168FD0"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="События">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="18" MaxWidth="600">
+                            <TextBlock Text="Расписание" FontSize="17" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                            <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto">
+                                <ItemsControl x:Name="ScheduleEvents" ItemTemplate="{StaticResource TaskTemplate}"/>
+                            </ScrollViewer>
+                            <TextBlock x:Name="ScheduleEmpty" Text="Событий пока нет." Foreground="#A0A3AC" Margin="0,0,0,12"/>
+                            <TextBlock Text="Добавить разовое событие" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,10"/>
+                            <TextBlock Text="Название" Margin="0,0,0,5"/>
+                            <TextBox x:Name="EventTitle" Margin="0,0,0,10"/>
+                            <TextBlock Text="Описание (необязательно)" Margin="0,0,0,5"/>
+                            <TextBox x:Name="EventDescription" MinHeight="60" TextWrapping="Wrap" AcceptsReturn="True" Margin="0,0,0,10"/>
+                            <TextBlock Text="Начало" Margin="0,0,0,5"/>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/></Grid.ColumnDefinitions>
+                                <DatePicker x:Name="EventStartDate" DateValidationError="DatePicker_DateValidationError"/>
+                                <TextBox x:Name="EventStartTime" Text="12:00" Grid.Column="1" Margin="8,0,0,0"/>
+                            </Grid>
+                            <CheckBox x:Name="EventHasEnd" Content="Указать окончание" Foreground="#E0E0E0" Margin="0,0,0,7"/>
+                            <Grid IsEnabled="{Binding IsChecked, ElementName=EventHasEnd}" Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/></Grid.ColumnDefinitions>
+                                <DatePicker x:Name="EventEndDate" DateValidationError="DatePicker_DateValidationError"/>
+                                <TextBox x:Name="EventEndTime" Text="13:00" Grid.Column="1" Margin="8,0,0,0"/>
+                            </Grid>
+                            <CheckBox x:Name="EventReminderEnabled" Content="Напомнить до начала" Foreground="#E0E0E0" Margin="0,0,0,7"/>
+                            <StackPanel Orientation="Horizontal" IsEnabled="{Binding IsChecked, ElementName=EventReminderEnabled}" Margin="0,0,0,10">
+                                <TextBlock Text="За" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBox x:Name="EventReminderMinutes" Text="15" Width="80"/>
+                                <TextBlock Text="минут" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                            </StackPanel>
+                            <TextBlock x:Name="EventStatus" TextWrapping="Wrap" Margin="0,0,0,10" Foreground="#A0A3AC"/>
+                            <Button x:Name="SaveEventButton" Content="Сохранить событие" Click="AddEvent_Click" HorizontalAlignment="Left"
+                                    Background="#087FC1" BorderBrush="#168FD0"/>
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>

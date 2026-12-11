@@ -22,7 +22,7 @@ public static class CommandArguments
             { if (strict) throw new ChatBackendException($"Неизвестное поле: {argument.Name}."); continue; }
             if (property.TryGetProperty("type", out var type))
             {
-                var valid = type.GetString() switch
+                bool Matches(string? name) => name switch
                 {
                     "string" => argument.Value.ValueKind == JsonValueKind.String,
                     "integer" => argument.Value.ValueKind == JsonValueKind.Number && argument.Value.TryGetInt64(out _),
@@ -30,8 +30,12 @@ public static class CommandArguments
                     "boolean" => argument.Value.ValueKind is JsonValueKind.True or JsonValueKind.False,
                     "object" => argument.Value.ValueKind == JsonValueKind.Object,
                     "array" => argument.Value.ValueKind == JsonValueKind.Array,
+                    "null" => argument.Value.ValueKind == JsonValueKind.Null,
                     _ => false
                 };
+                var valid = type.ValueKind == JsonValueKind.Array
+                    ? type.EnumerateArray().Any(option => Matches(option.GetString()))
+                    : Matches(type.GetString());
                 if (!valid) throw new ChatBackendException($"Неправильный тип поля {argument.Name}.");
             }
             if (argument.Value.ValueKind == JsonValueKind.Number)

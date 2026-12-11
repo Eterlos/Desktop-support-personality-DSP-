@@ -16,6 +16,7 @@ public partial class CalendarWindow : Window
     private DateTime _displayedMonth = DateTime.Today;
     private DateTime _selectedDate = DateTime.Today;
     private bool _isDeleting;
+    private bool _isSaving;
 
     public CalendarWindow(DatabaseService database)
     {
@@ -25,6 +26,10 @@ public partial class CalendarWindow : Window
         FromDatePicker.SelectedDate = today.AddDays(-2);
         ToDatePicker.SelectedDate = today.AddDays(2);
         ManualDeadlinePicker.SelectedDate = today;
+        ManualReminderDate.SelectedDate = today;
+        EventStartDate.SelectedDate = today;
+        EventEndDate.SelectedDate = today;
+        UpdateTaskOptions();
         CalendarDays.ItemsSource = new List<CalendarDay>();
         SelectedDateEmpty.Visibility = Visibility.Visible;
         Loaded += async (_, _) => await RefreshCurrentRangeAsync();
@@ -37,18 +42,19 @@ public partial class CalendarWindow : Window
         if (_isDeleting || sender is not Button { Tag: CalendarTask task }) return;
 
         var answer = MessageBox.Show(this,
-            $"Удалить задачу «{task.Title}» (ID {task.Id}) из базы?",
+            $"Удалить {(task.IsScheduleEvent ? "событие" : "задачу")} «{task.Title}» (ID {task.Id}) из базы?",
             "Удаление задачи", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
         if (answer != MessageBoxResult.Yes) return;
 
         _isDeleting = true;
         try
         {
-            var deleted = await _database.DeleteTaskAsync(task.Id);
+            var deleted = task.IsScheduleEvent
+                ? await _database.DeleteScheduleEventAsync(task.Id) : await _database.DeleteTaskAsync(task.Id);
             await RefreshCurrentRangeAsync();
             StatusText.Text = deleted
-                ? $"Задача «{task.Title}» удалена. Календарь обновлён."
-                : $"Задача «{task.Title}» уже отсутствует в базе.";
+                ? $"Запись «{task.Title}» удалена. Календарь обновлён."
+                : $"Запись «{task.Title}» уже отсутствует в базе.";
         }
         catch (Exception exception)
         {
@@ -121,6 +127,8 @@ public partial class CalendarWindow : Window
     }
 
     internal async Task RefreshMonthAsync() => await LoadMonthAsync(_displayedMonth);
+
+    internal void ShowSchedule() => CalendarTabs.SelectedIndex = 3;
 
     internal void SetLoadError(string message) => StatusText.Text = $"Не удалось обновить задачи: {message}";
 
@@ -207,6 +215,11 @@ public partial class CalendarWindow : Window
                 .Concat(ReadTasks(data, "near_upcoming", "upcoming"))
                 .Where(task => task.DeadlineLocal.HasValue)
                 .ToList();
+            var events = await _database.GetScheduleAsync();
+            var eventEntries = events.Select(ToCalendarEvent).ToList();
+            SetGroup(ScheduleEvents, ScheduleEmpty, eventEntries);
+            datedTasks.AddRange(eventEntries.Where(item => item.DeadlineLocal!.Value.Date <= gridEnd &&
+                (item.EndLocal ?? item.DeadlineLocal.Value).Date >= gridStart));
             _monthTasks.Clear();
             _monthTasks.AddRange(datedTasks);
             _monthUntimedTasks.Clear();
@@ -228,19 +241,20 @@ public partial class CalendarWindow : Window
 
     private CalendarDay CreateCalendarDay(DateTime date, IReadOnlyList<CalendarTask> allTasks)
     {
-        var tasks = allTasks.Where(task => task.DeadlineLocal?.Date == date.Date).ToList();
+        var tasks = allTasks.Where(task => IsOnDay(task, date)).ToList();
         var fill = "#2C2E34";
         var border = "#41434B";
         if (tasks.Any(task => task.Category == "today")) fill = "#075F91";
         else if (tasks.Any(task => task.Category == "overdue")) fill = "#653535";
         else if (tasks.Any(task => task.Category == "upcoming")) fill = "#3C5D32";
+        else if (tasks.Any(task => task.IsScheduleEvent)) fill = "#514166";
         if (date.Date == DateTime.Today) border = "#1687D0";
         if (date.Date == _selectedDate.Date) border = "#F0F1F4";
 
         var isCurrentMonth = date.Month == _displayedMonth.Month && date.Year == _displayedMonth.Year;
         var taskText = tasks.Count == 0
             ? "Задач нет"
-            : string.Join(Environment.NewLine, tasks.Select(task => task.Title));
+            : string.Join(Environment.NewLine, tasks.Select(task => task.IsScheduleEvent ? "Событие: " + task.Title : task.Title));
         return new CalendarDay
         {
             Date = date.Date,
@@ -256,8 +270,8 @@ public partial class CalendarWindow : Window
 
     private void UpdateSelectedDatePanel()
     {
-        SelectedDateTitle.Text = $"{_selectedDate.ToString("dddd, d MMMM", CultureInfo.CurrentCulture)} · задачи на день";
-        var tasks = _monthTasks.Where(task => task.DeadlineLocal?.Date == _selectedDate.Date).ToList();
+        SelectedDateTitle.Text = $"{_selectedDate.ToString("dddd, d MMMM", CultureInfo.CurrentCulture)} · задачи и события";
+        var tasks = _monthTasks.Where(task => IsOnDay(task, _selectedDate)).ToList();
         SelectedDateTasks.ItemsSource = tasks;
         SelectedDateEmpty.Visibility = tasks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         CalendarDays.ItemsSource = Enumerable.Range(0, 42)
@@ -338,6 +352,7 @@ public partial class CalendarWindow : Window
 
     private async void AddManualTask_Click(object sender, RoutedEventArgs e)
     {
+        if (_isSaving) return;
         var title = ManualTitle.Text.Trim();
         if (title.Length == 0)
         {
@@ -345,44 +360,41 @@ public partial class CalendarWindow : Window
             return;
         }
 
-        if (ManualDeadlinePicker.SelectedDate is not { } selectedDate ||
-            !TimeSpan.TryParseExact(ManualDeadlineTime.Text, @"hh\:mm", CultureInfo.InvariantCulture, out var time))
-        {
-            ManualStatusText.Text = "Выберите дату и введите время в формате ЧЧ:ММ.";
-            return;
-        }
-
+        _isSaving = true; SaveTaskButton.IsEnabled = false;
         try
         {
-            var deadlineLocal = DateTime.SpecifyKind(selectedDate.Date + time, DateTimeKind.Local);
+            DateTime? deadlineLocal = ManualHasDeadline.IsChecked == true
+                ? ReadLocalDate(ManualDeadlinePicker, ManualDeadlineTime.Text, "дедлайн") : null;
             var priority = ManualPriority.SelectedItem is ComboBoxItem { Tag: string priorityText } &&
                            int.TryParse(priorityText, out var parsedPriority)
                 ? Math.Clamp(parsedPriority, 1, 5)
                 : 1;
-            var now = DateTime.UtcNow;
-            var id = await _database.AddTaskAsync(new UserTask
+            var arguments = new Dictionary<string, object?>
             {
-                Title = title,
-                OtherDescription = string.IsNullOrWhiteSpace(ManualDescription.Text)
-                    ? null
-                    : ManualDescription.Text.Trim(),
-                DeadLineAtUTC = deadlineLocal.ToUniversalTime(),
-                Priority = priority,
-                Status = UserTaskStatus.Pending,
-                CreatedAtUTC = now,
-                UpdatedAtUTC = now
-            });
+                ["title"] = title, ["description"] = ManualDescription.Text.Trim(), ["priority"] = priority
+            };
+            if (deadlineLocal.HasValue) arguments["deadline"] = deadlineLocal.Value.ToUniversalTime().ToString("O");
+            if (ManualReminderEnabled.IsChecked == true)
+            {
+                if (deadlineLocal.HasValue) arguments["remind_minutes"] = ReadMinutes(ManualReminderMinutes.Text);
+                else arguments["remind_at"] = ReadLocalDate(ManualReminderDate, ManualReminderTime.Text, "напоминание")
+                    .ToUniversalTime().ToString("O");
+            }
+            var result = JsonSerializer.SerializeToElement(await new TaskCreateApiMethod(_database)
+                .ExecuteAsync(JsonSerializer.SerializeToElement(arguments)));
+            var id = result.GetProperty("id").GetInt32();
 
             ManualStatusText.Text = $"Задача сохранена в БД · ID {id}";
             ManualStatusText.Foreground = Brush("#A6D28C");
             ManualTitle.Clear();
             ManualDescription.Clear();
 
-            _selectedDate = selectedDate.Date;
+            var selectedDate = deadlineLocal?.Date ?? DateTime.Today;
+            _selectedDate = selectedDate;
             _displayedMonth = new DateTime(selectedDate.Year, selectedDate.Month, 1);
             FromDatePicker.SelectedDate = selectedDate.Date.AddDays(-2);
             ToDatePicker.SelectedDate = selectedDate.Date.AddDays(2);
-            CalendarTabs.SelectedIndex = 1;
+            CalendarTabs.SelectedIndex = deadlineLocal.HasValue ? 1 : 0;
             await LoadTasksAsync();
             await LoadMonthAsync(_displayedMonth);
         }
@@ -391,7 +403,84 @@ public partial class CalendarWindow : Window
             ManualStatusText.Text = $"Не удалось сохранить задачу: {exception.Message}";
             ManualStatusText.Foreground = Brush("#F08B8B");
         }
+        finally { _isSaving = false; SaveTaskButton.IsEnabled = true; }
     }
+
+    private void ManualOptions_Changed(object sender, RoutedEventArgs e)
+    { if (IsInitialized) UpdateTaskOptions(); }
+
+    private void UpdateTaskOptions()
+    {
+        var deadline = ManualHasDeadline.IsChecked == true;
+        ManualDeadlineFields.IsEnabled = deadline;
+        ManualReminderFields.Visibility = ManualReminderEnabled.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        ManualReminderLeadPanel.Visibility = deadline ? Visibility.Visible : Visibility.Collapsed;
+        ManualReminderAbsolutePanel.Visibility = deadline ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void DatePicker_DateValidationError(object? sender, DatePickerDateValidationErrorEventArgs e)
+    {
+        e.ThrowException = false;
+        if (sender is DatePicker picker) picker.SelectedDate = null;
+    }
+
+    private static DateTime ReadLocalDate(DatePicker picker, string text, string label)
+    {
+        if (picker.SelectedDate is not { } date || !TimeSpan.TryParseExact(text.Trim(),
+                new[] { @"h\:mm", @"hh\:mm" }, CultureInfo.InvariantCulture, out var time) || time.TotalHours >= 24)
+            throw new ArgumentException($"Укажите дату и время ЧЧ:ММ для поля «{label}».");
+        var local = DateTime.SpecifyKind(date.Date + time, DateTimeKind.Local);
+        if (TimeZoneInfo.Local.IsInvalidTime(local)) throw new ArgumentException("Это время пропущено при переводе часов. Выберите другое.");
+        return local;
+    }
+
+    private static int ReadMinutes(string text) => int.TryParse(text.Trim(), out var minutes) &&
+        minutes is >= 0 and <= CalendarInput.MaxReminderMinutes ? minutes :
+        throw new ArgumentException($"Введите число минут от 0 до {CalendarInput.MaxReminderMinutes}.");
+
+    private async void AddEvent_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isSaving) return;
+        _isSaving = true; SaveEventButton.IsEnabled = false;
+        try
+        {
+            var start = ReadLocalDate(EventStartDate, EventStartTime.Text, "начало");
+            var arguments = new Dictionary<string, object?>
+            {
+                ["title"] = EventTitle.Text.Trim(), ["description"] = EventDescription.Text.Trim(),
+                ["start"] = start.ToUniversalTime().ToString("O")
+            };
+            if (EventHasEnd.IsChecked == true)
+                arguments["end"] = ReadLocalDate(EventEndDate, EventEndTime.Text, "окончание").ToUniversalTime().ToString("O");
+            if (EventReminderEnabled.IsChecked == true) arguments["remind_minutes"] = ReadMinutes(EventReminderMinutes.Text);
+            var result = JsonSerializer.SerializeToElement(await new ScheduleCreateApiMethod(_database)
+                .ExecuteAsync(JsonSerializer.SerializeToElement(arguments)));
+            EventStatus.Text = $"Событие сохранено · ID {result.GetProperty("id")}";
+            EventTitle.Clear(); EventDescription.Clear();
+            _selectedDate = start.Date;
+            await LoadMonthAsync(start);
+        }
+        catch (Exception error) { EventStatus.Text = error.Message; }
+        finally { _isSaving = false; SaveEventButton.IsEnabled = true; }
+    }
+
+    private static bool IsOnDay(CalendarTask item, DateTime date)
+    {
+        if (item.DeadlineLocal is not { } start) return false;
+        if (!item.IsScheduleEvent) return start.Date == date.Date;
+        var end = item.EndLocal is { } finish && finish > start ? finish.AddTicks(-1) : start;
+        return start.Date <= date.Date && end.Date >= date.Date;
+    }
+
+    private static CalendarTask ToCalendarEvent(ScheduleEvent item) => new()
+    {
+        Id = item.Id, Title = item.Title, Description = item.OtherDescription ?? "", IsScheduleEvent = true,
+        DeadlineLocal = item.StartsAtUTC.ToLocalTime(), EndLocal = item.EndsAtUTC?.ToLocalTime(),
+        DeadlineLabel = $"{item.StartsAtUTC.ToLocalTime():dd.MM.yyyy HH:mm}" +
+            (item.EndsAtUTC.HasValue ? $" — {item.EndsAtUTC.Value.ToLocalTime():dd.MM.yyyy HH:mm}" : "") +
+            (item.RemindMinutesTime.HasValue ? $" · напомнить за {item.RemindMinutesTime} мин." : "") + $" · ID {item.Id}",
+        StatusLabel = "Событие", Category = "event"
+    };
 
     private static SolidColorBrush Brush(string color)
     {
@@ -403,6 +492,8 @@ public partial class CalendarWindow : Window
     private sealed class CalendarTask
     {
         public int Id { get; init; }
+        public bool IsScheduleEvent { get; init; }
+        public DateTime? EndLocal { get; init; }
         public string Title { get; init; } = string.Empty;
         public string Description { get; init; } = string.Empty;
         public DateTime? DeadlineLocal { get; init; }

@@ -27,6 +27,8 @@ public partial class ChatWindow : Window
     private readonly Stopwatch _elapsed = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     private readonly VoiceInputService _voice;
+    private readonly UserContextStore? _userContext;
+    private UserContextWindow? _contextWindow;
     private Task _voiceTask = Task.CompletedTask;
     private ChatOperation _operation = ChatOperation.Idle;
     private bool _busy => _operation != ChatOperation.Idle;
@@ -41,12 +43,14 @@ public partial class ChatWindow : Window
     private bool _shutdown;
     private bool _greetingAttempted;
 
-    public ChatWindow(ChatController chat, VoiceInputService voice)
+    public ChatWindow(ChatController chat, VoiceInputService voice, UserContextStore? userContext = null)
     {
         _chat = chat;
         _voice = voice;
+        _userContext = userContext;
         _chat.ApiMethodExecuted += OnApiMethodExecuted;
         InitializeComponent();
+        UserContextButton.IsEnabled = userContext is not null;
         RefreshMicrophones();
         CommandManager.AddPreviewExecutedHandler(MessageInput, MessageInput_PreviewExecuted);
         CommandManager.AddPreviewCanExecuteHandler(MessageInput, MessageInput_PreviewCanExecute);
@@ -59,6 +63,18 @@ public partial class ChatWindow : Window
         if (_shutdown || _busy || _ready) return _initialization;
         _initialization = InitializeAsync();
         return _initialization;
+    }
+
+    private void UserContext_Click(object sender, RoutedEventArgs e)
+    {
+        if (_userContext is null) return;
+        MicrophoneSettingsPopup.IsOpen = false;
+        if (_contextWindow is null)
+        {
+            _contextWindow = new UserContextWindow(_userContext) { Owner = this };
+            _contextWindow.Closed += (_, _) => _contextWindow = null;
+        }
+        _contextWindow.Show(); _contextWindow.Activate();
     }
 
     private async Task InitializeAsync()

@@ -25,7 +25,7 @@ public sealed class TaskCreateApiMethod : IApiMethod
     public string Name => "task.create";
 
     public string Description =>
-        "Создать новую задачу в задачнике. Требуется название, опционально описание, дедлайн (ISO 8601 со смещением часового пояса) и приоритет 1-5.";
+        "Создать задачу с необязательным дедлайном, приоритетом 1-5 и напоминанием за N минут или в отдельное время.";
 
     public JsonElement ArgumentsSchema => JsonSerializer.SerializeToElement(new
     {
@@ -34,7 +34,9 @@ public sealed class TaskCreateApiMethod : IApiMethod
         {
             title = new { type = "string", description = "Название задачи" },
             description = new { type = "string", description = "Дополнительное описание задачи" },
-            deadline = new { type = "string", description = "Местное время пользователя в ISO 8601 со смещением, например 2026-12-05T14:00:00+03:00" },
+            deadline = new { type = new[] { "string", "null" }, description = "Дедлайн ISO 8601 со смещением; пропустите или null, если дедлайн не нужен" },
+            remind_minutes = new { type = new[] { "integer", "null" }, minimum = 0, maximum = CalendarInput.MaxReminderMinutes, description = "За сколько минут до дедлайна напомнить" },
+            remind_at = new { type = new[] { "string", "null" }, description = "Отдельное время напоминания ISO 8601; подходит и задаче без дедлайна. Не совмещайте с remind_minutes" },
             priority = new { type = "integer", minimum = 1, maximum = 5, description = "Приоритет от 1 (высокий) до 5 (низкий)" }
         },
         required = new[] { "title" },
@@ -54,14 +56,9 @@ public sealed class TaskCreateApiMethod : IApiMethod
             ? descEl.GetString()
             : null;
 
-        DateTime? deadline = null;
-        if (arguments.TryGetProperty("deadline", out var dlEl) && dlEl.ValueKind == JsonValueKind.String)
-        {
-            if (DateTimeOffset.TryParse(dlEl.GetString(), CultureInfo.InvariantCulture,
-                    DateTimeStyles.None, out var parsed))
-                deadline = parsed.UtcDateTime;
-            else throw new ChatBackendException("Некорректная дата deadline. Используйте ISO 8601 с часовым поясом.");
-        }
+        var deadline = CalendarInput.ReadDate(arguments, "deadline");
+        var reminder = CalendarInput.ReminderAt(deadline, CalendarInput.ReadReminderMinutes(arguments),
+            CalendarInput.ReadDate(arguments, "remind_at"));
 
         int priority = 1;
         if (arguments.TryGetProperty("priority", out var prEl) && prEl.ValueKind == JsonValueKind.Number)
@@ -75,6 +72,7 @@ public sealed class TaskCreateApiMethod : IApiMethod
             Title = title,
             OtherDescription = description,
             DeadLineAtUTC = deadline,
+            RemindAtUTC = reminder,
             Priority = priority,
             Status = UserTaskStatus.Pending,
             CreatedAtUTC = DateTime.UtcNow,
@@ -83,7 +81,7 @@ public sealed class TaskCreateApiMethod : IApiMethod
 
         cancellationToken.ThrowIfCancellationRequested();
         var id = await _db.AddTaskAsync(task);
-        return new { id, title, status = "Pending" };
+        return new { id, title, deadline, remind_at = reminder, priority, status = "Pending" };
     }
 }
 
@@ -209,6 +207,7 @@ public sealed class TaskListApiMethod : IApiMethod
                 title = t.Title,
                 description = t.OtherDescription,
                 deadline = t.DeadLineAtUTC?.ToString("o", CultureInfo.InvariantCulture),
+                remind_at = t.RemindAtUTC?.ToString("o", CultureInfo.InvariantCulture),
                 priority = t.Priority,
                 status = t.Status.ToString()
             };

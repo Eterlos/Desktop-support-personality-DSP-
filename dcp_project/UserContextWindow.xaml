@@ -1,0 +1,79 @@
+<Window x:Class="dcp_project.UserContextWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Память и системные промпты DSP" Width="860" Height="650" MinWidth="680" MinHeight="520"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#24252A" Foreground="#E8E9ED" FontFamily="Segoe UI" UseLayoutRounding="True">
+    <Window.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="Styles/DarkFormControls.xaml"/>
+    </ResourceDictionary.MergedDictionaries></ResourceDictionary></Window.Resources>
+    <Grid Margin="18">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <StackPanel Margin="0,0,0,12">
+            <TextBlock Text="Память и инструкции" FontSize="20" FontWeight="SemiBold"/>
+            <TextBlock Text="Изменения применяются к следующему запросу без перезапуска модели."
+                       Foreground="#A0A3AC" TextWrapping="Wrap" Margin="0,5,0,0"/>
+        </StackPanel>
+        <TabControl x:Name="ProfileTabs" Grid.Row="1" Background="#24252A" BorderBrush="#454852">
+            <TabItem Header="Факты о пользователе">
+                <Grid Margin="10">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="220"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <DockPanel>
+                        <Button Content="Новый факт" DockPanel.Dock="Top" Click="NewFact_Click" Margin="0,0,0,8"/>
+                        <ListBox x:Name="FactList" SelectionChanged="FactList_SelectionChanged">
+                            <ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Fact}" TextWrapping="Wrap" MaxHeight="85"/></DataTemplate></ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
+                    <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock Text="Факт" Margin="0,0,0,5"/>
+                            <TextBox x:Name="FactText" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="130" MaxLength="4000"
+                                     VerticalScrollBarVisibility="Auto" Margin="0,0,0,12"/>
+                            <TextBlock Text="Категория (необязательно)" Margin="0,0,0,5"/>
+                            <TextBox x:Name="FactCategory" Margin="0,0,0,12"/>
+                            <CheckBox x:Name="FactActive" Content="Использовать в контексте бота" IsChecked="True" Foreground="#E8E9ED" Margin="0,0,0,12"/>
+                            <TextBlock Text="Сохраняйте только известные вам факты. Здесь они записываются с источником User."
+                                       Foreground="#A0A3AC" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                            <WrapPanel>
+                                <Button x:Name="SaveFactButton" Content="Сохранить" Click="SaveFact_Click" Margin="0,0,8,8"/>
+                                <Button x:Name="DeleteFactButton" Content="Удалить" Click="DeleteFact_Click" Margin="0,0,0,8"/>
+                            </WrapPanel>
+                            <TextBlock Text="Удаление факта не удаляет сообщения из истории бесед." Foreground="#A0A3AC" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </TabItem>
+            <TabItem Header="Системные промпты">
+                <Grid Margin="10">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="220"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <DockPanel>
+                        <Button Content="Новый промпт" DockPanel.Dock="Top" Click="NewPrompt_Click" Margin="0,0,0,8"/>
+                        <ListBox x:Name="PromptList" DisplayMemberPath="Title" SelectionChanged="PromptList_SelectionChanged"/>
+                    </DockPanel>
+                    <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock Text="Название" Margin="0,0,0,5"/>
+                            <TextBox x:Name="PromptTitle" Margin="0,0,0,10"/>
+                            <TextBlock Text="Инструкция" Margin="0,0,0,5"/>
+                            <TextBox x:Name="PromptText" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="130" MaxLength="8000"
+                                     VerticalScrollBarVisibility="Auto" Margin="0,0,0,10"/>
+                            <TextBlock Text="Область применения" Margin="0,0,0,5"/>
+                            <ComboBox x:Name="PromptScope" SelectedIndex="0" Margin="0,0,0,10">
+                                <ComboBoxItem Content="Общие инструкции" Tag="Global"/>
+                                <ComboBoxItem Content="Чат-бот" Tag="Chatbot"/>
+                            </ComboBox>
+                            <TextBlock Text="Порядок (меньшее число — раньше)" Margin="0,0,0,5"/>
+                            <TextBox x:Name="PromptOrder" Text="0" Margin="0,0,0,10"/>
+                            <CheckBox x:Name="PromptActive" Content="Использовать в контексте бота" IsChecked="True" Foreground="#E8E9ED" Margin="0,0,0,12"/>
+                            <WrapPanel>
+                                <Button x:Name="SavePromptButton" Content="Сохранить" Click="SavePrompt_Click" Margin="0,0,8,8"/>
+                                <Button x:Name="DeletePromptButton" Content="Удалить" Click="DeletePrompt_Click" Margin="0,0,0,8"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </TabItem>
+        </TabControl>
+        <TextBlock x:Name="StatusText" Grid.Row="2" TextWrapping="Wrap" Foreground="#BFC5D1" Margin="0,10,0,0"/>
+    </Grid>
+</Window>

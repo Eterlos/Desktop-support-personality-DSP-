@@ -46,7 +46,8 @@ public sealed class ChatSession(IChatBackend backend, IChatHistoryStore historyS
     string? catalogPath = null, ChatJournal? journal = null, string? behaviorPath = null,
     ApiMethodDispatcher? apiDispatcher = null,
     Func<string, CancellationToken, Task<string?>>? taskCreateFallback = null,
-    Func<ApiMethodExecutedEventArgs, string>? commandResultFormatter = null)
+    Func<ApiMethodExecutedEventArgs, string>? commandResultFormatter = null,
+    IChatProfileSource? profileSource = null)
 {
     public const string GreetingRequest = "Начало работы DSP. Коротко поздоровайся с пользователем " +
         "в соответствии с его настройками поведения и предложи помощь. Не вызывай команды.";
@@ -93,7 +94,8 @@ public sealed class ChatSession(IChatBackend backend, IChatHistoryStore historyS
                 lastBehavior = behavior;
             }
             var history = await historyStore.ReadAsync(ConversationId, cancellationToken);
-            var messages = ChatContextBuilder.Build(request, history, catalog, behaviorPath, behavior);
+            var profile = profileSource is null ? null : await profileSource.ReadAsync(cancellationToken);
+            var messages = ChatContextBuilder.Build(request, history, catalog, behaviorPath, behavior, profile);
 
             if (_taskCreateFallback is not null && attachedText is null && images is not { Count: > 0 })
             {
@@ -156,13 +158,13 @@ public sealed class ChatSession(IChatBackend backend, IChatHistoryStore historyS
                         executedCommand = "Выполнена команда " + commandName + ". Результат: " +
                             System.Text.Json.JsonSerializer.Serialize(result);
                         journal?.Write("command_completed", new { name = commandName, result });
-                        if (commandName == "task.create")
+                        if (commandName is "task.create" or "schedule.create")
                         {
                             taskCreateExecuted = true;
                             parsed = (commandResultFormatter?.Invoke(new ApiMethodExecutedEventArgs(commandName, command.GetProperty("arguments"), result))
-                                ?? "Команда создания задачи выполнена успешно.", null);
+                                ?? (commandName == "schedule.create" ? "Событие добавлено в расписание." : "Команда создания задачи выполнена успешно."), null);
                         }
-                        else if (commandName == "task.delete" && commandResultFormatter is not null)
+                        else if (commandName is "task.delete" or "schedule.delete" && commandResultFormatter is not null)
                         {
                             parsed = (commandResultFormatter(new ApiMethodExecutedEventArgs(commandName,
                                 command.GetProperty("arguments"), result)), null);

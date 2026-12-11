@@ -339,6 +339,7 @@
                                 <TextBlock Text="Устройство записи" Foreground="#B6BECC" Margin="0,0,0,6"/>
                                 <ComboBox x:Name="MicrophonePicker" DisplayMemberPath="Name" SelectedValuePath="Id"
                                           DropDownOpened="MicrophonePicker_DropDownOpened" AutomationProperties.Name="Устройство записи"/>
+                                <Button x:Name="UserContextButton" Content="Память и системные промпты" Click="UserContext_Click" Margin="0,16,0,0"/>
                             </StackPanel>
                         </Border>
                     </Popup>

@@ -15,6 +15,7 @@ public sealed class ChatController : IDisposable, IAsyncDisposable
     private readonly ApiMethodDispatcher _apiDispatcher;
     private readonly string _catalogPath;
     private readonly string? _behaviorPath;
+    private readonly IChatProfileSource? _profileSource;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private ChatSession? _session;
     private bool _disposed;
@@ -25,11 +26,12 @@ public sealed class ChatController : IDisposable, IAsyncDisposable
     public event EventHandler<ApiMethodExecutedEventArgs>? ApiMethodExecuted;
 
     public ChatController(IChatBackend backend, IConversationStore history, ApiMethodDispatcher dispatcher,
-        ChatJournal journal, string? catalogPath = null, string? behaviorPath = null)
+        ChatJournal journal, string? catalogPath = null, string? behaviorPath = null, IChatProfileSource? profileSource = null)
     {
         _backend = backend; _history = history; _apiDispatcher = dispatcher; _journal = journal;
         _catalogPath = catalogPath ?? Path.Combine(AppContext.BaseDirectory, "commands.json");
         _behaviorPath = behaviorPath;
+        _profileSource = profileSource;
         _apiDispatcher.MethodExecuted += OnMethodExecuted;
         _apiDispatcher.NotificationFailed += OnNotificationFailed;
     }
@@ -43,15 +45,23 @@ public sealed class ChatController : IDisposable, IAsyncDisposable
 
     private ChatSession Session => _session ?? throw new InvalidOperationException("История ещё не загружена.");
     private ChatSession CreateSession(string id) => new(_backend, _history, id, _catalogPath, _journal, _behaviorPath,
-        _apiDispatcher, TryHandleTaskCreateFallbackAsync, FormatCommandResult);
+        _apiDispatcher, TryHandleTaskCreateFallbackAsync, FormatCommandResult, _profileSource);
 
     private static string FormatCommandResult(ApiMethodExecutedEventArgs execution)
     {
         if (execution.Name == "task.create") return FormatTaskCreateConfirmation(execution);
         var result = JsonSerializer.SerializeToElement(execution.Result);
+        if (execution.Name == "schedule.create")
+            return $"Событие «{result.GetProperty("title").GetString()}» добавлено в расписание. " +
+                $"Начало: {result.GetProperty("start").GetDateTime().ToLocalTime():dd.MM.yyyy HH:mm}. ID {result.GetProperty("id")}." +
+                (result.GetProperty("remind_minutes").ValueKind == JsonValueKind.Number
+                    ? $" Напоминание за {result.GetProperty("remind_minutes").GetInt32()} мин." : "");
         var id = execution.Arguments.GetProperty("id").GetInt32();
+        var kind = execution.Name == "schedule.delete" ? "Событие" : "Задача";
+        var deletedText = execution.Name == "schedule.delete" ? "удалено" : "удалена";
+        var missingText = execution.Name == "schedule.delete" ? "не найдено" : "не найдена";
         return result.TryGetProperty("deleted", out var deleted) && deleted.ValueKind == JsonValueKind.True
-            ? $"Задача ID {id} удалена." : $"Задача ID {id} не найдена. Ничего не удалено.";
+            ? $"{kind} ID {id} {deletedText}." : $"{kind} ID {id} {missingText}. Ничего не удалено.";
     }
 
     private async Task<T> ExclusiveAsync<T>(Func<Task<T>> action, CancellationToken ct)
@@ -167,7 +177,10 @@ public sealed class ChatController : IDisposable, IAsyncDisposable
             4 => "пониженный",
             _ => "низкий"
         };
-        return $"Задача «{title}» добавлена в базу.{deadlineText} Приоритет: {priority} ({priorityText}).{id}";
+        var reminderText = resultJson.ValueKind == JsonValueKind.Object &&
+            resultJson.TryGetProperty("remind_at", out var reminder) && reminder.ValueKind == JsonValueKind.String
+            ? $" Напоминание: {reminder.GetDateTime().ToLocalTime():dd.MM.yyyy HH:mm}." : "";
+        return $"Задача «{title}» добавлена в базу.{deadlineText} Приоритет: {priority} ({priorityText}).{id}{reminderText}";
     }
 
 

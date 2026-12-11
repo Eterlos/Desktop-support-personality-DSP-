@@ -41,6 +41,8 @@ public static class TaskCreateFallback
     {
         request = null;
         if (!IsExplicitCreateIntent(text)) return false;
+        // A strict fallback must not silently discard a reminder requested by the user.
+        if (Regex.IsMatch(text, @"напом|уведом", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) return false;
 
         var titleMatch = QuotedTitle.Match(text);
         if (!titleMatch.Success) return false;

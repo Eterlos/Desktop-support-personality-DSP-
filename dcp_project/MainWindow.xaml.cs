@@ -34,6 +34,7 @@ public partial class MainWindow : Window
     private BufferWindow? _bufferWindow;
     private CalendarWindow? _calendarWindow;
     private readonly DatabaseService _database;
+    private readonly ReminderService? _reminders;
     private readonly SemaphoreSlim _databaseWriteLock = new(1, 1);
     private bool _storageInitialized;
     private bool _isRestoringState;
@@ -55,9 +56,10 @@ public partial class MainWindow : Window
     private int _currentTrackIndex = -1;
     private bool _isPlaying = false;
 
-    public MainWindow(DatabaseService database, ChatWindow chatWindow)
+    public MainWindow(DatabaseService database, ChatWindow chatWindow, ReminderService? reminders = null)
     {
         _database = database;
+        _reminders = reminders;
         _chatWindow = chatWindow;
         InitializeComponent();
         Loaded += MainWindow_Loaded;
@@ -197,6 +199,7 @@ public partial class MainWindow : Window
         e.Cancel = true;
         if (_closeSaveInProgress) return;
         _closeSaveInProgress = true;
+        if (_reminders is not null) await _reminders.DisposeAsync();
         if (_chatWindow is not null) await _chatWindow.ShutdownAsync();
         await PersistAllStateAsync();
         if (_storageError is not null)
@@ -329,7 +332,14 @@ public partial class MainWindow : Window
                 if (wasLoaded)
                     await calendar.RefreshMonthAsync();
             }
-            else if ((e.Name is "task.create" or "task.delete") &&
+            else if (e.Name == "schedule.list")
+            {
+                var calendar = GetCalendarWindow();
+                ShowCalendarWindow();
+                await calendar.RefreshMonthAsync();
+                calendar.ShowSchedule();
+            }
+            else if ((e.Name is "task.create" or "task.delete" or "schedule.create" or "schedule.delete") &&
                      _calendarWindow is { IsVisible: true } calendar)
             {
                 await calendar.RefreshCurrentRangeAsync();

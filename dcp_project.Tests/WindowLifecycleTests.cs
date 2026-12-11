@@ -24,16 +24,20 @@ public sealed class WindowLifecycleTests
     public async Task MainWindowClosesAfterCleanupWithoutReenteringClosingEvent()
     {
         using var fixture = new RefactorCommandTests.Fixture();
+        await fixture.Database.InitializeAsync();
         var backend = new DisposableBackend(); var speech = new DisposableSpeech();
         var controller = new ChatController(backend, new SqliteChatHistoryStore(fixture.Path),
             new ApiMethodDispatcher(), new ChatJournal("test", fixture.Folder));
         var chat = new ChatWindow(controller, new VoiceInputService(speech));
-        var main = new MainWindow(fixture.Database, chat);
+        await using var reminders = new ReminderService(fixture.Database);
+        reminders.Start();
+        var main = new MainWindow(fixture.Database, chat, reminders);
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         main.Closed += (_, _) => closed.TrySetResult();
         main.Close();
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(1, backend.Disposals); Assert.Equal(1, speech.Disposals);
+        Assert.True(reminders.IsStopping);
     }
 
     [StaFact]
